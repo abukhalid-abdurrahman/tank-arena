@@ -6,14 +6,19 @@ Startup order matters, and each step depends on the previous one:
    window resolution comes from them. A broken config fails here, before
    any window opens.
 2. pygame and the window are initialized; the window icon is set.
-3. Heavy assets are loaded *incrementally inside the game loop*, one task per
-   frame. ``convert_alpha()`` needs an existing display, and keeping the loop
-   running means the loading screen (next step) can render while loading.
+3. The scenes are assembled and the game loop starts in the loading scene,
+   which loads assets in per-frame time slices. ``convert_alpha()`` needs an
+   existing display, and keeping the loop running keeps the loading
+   animation smooth.
+
+``main.py`` builds the game; it holds no game logic. The loop only forwards
+input, time and drawing to the ``SceneManager``.
 """
 
 import logging
 import sys
-import time
+from functools import partial
+from typing import Tuple
 
 import pygame
 
@@ -24,10 +29,21 @@ from resources.asset_preloader import AssetPreloader, build_preload_tasks
 from resources.errors import AssetLoadError
 from resources.icon_loader import load_window_icon
 from resources.resource_manager import ResourceManager
+from scenes.battle_scene import BattleScene
+from scenes.loading_scene import LoadingScene
+from scenes.main_menu_scene import MainMenuScene
+from scenes.scene_id import SceneId
+from scenes.scene_manager import SceneManager
 from settings import GameSettings, SettingsError, load_settings
 from window import create_window
 
+EXIT_SUCCESS = 0
 EXIT_FAILURE = 1
+MILLISECONDS_PER_SECOND = 1000.0
+
+# Scene shown after loading. Temporarily Battle; switch to SceneId.MAIN_MENU
+# once the main menu is implemented. The loading scene itself needs no change.
+STARTUP_SCENE = SceneId.MAIN_MENU
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +51,34 @@ logger = logging.getLogger(__name__)
 def run(settings: GameSettings) -> None:
     pygame.init()
     try:
-        create_window(settings.display, load_window_icon(ASSETS_DIR / WINDOW_ICON))
+        screen = create_window(settings.display, load_window_icon(ASSETS_DIR / WINDOW_ICON))
         resources = ResourceManager(ASSETS_DIR)
-        preloader = _create_preloader(resources)
-        _run_game_loop(settings, preloader)
+        scene_manager = _build_scene_manager(settings, resources, screen.get_size())
+        _run_game_loop(settings, scene_manager, screen)
         resources.release_all()
     finally:
         # Always shut pygame down, even when loading fails, so the window
         # and audio device are released cleanly.
         pygame.quit()
+
+
+def _build_scene_manager(
+    settings: GameSettings, resources: ResourceManager, screen_size: Tuple[int, int]
+) -> SceneManager:
+    """Register the scene factories (Scene ID how to build that scene) and start with loading."""
+    scene_factories = {
+        SceneId.MAIN_MENU: partial(MainMenuScene, resources, screen_size),
+        SceneId.BATTLE: BattleScene,
+    }
+    loading_scene = LoadingScene(
+        resources=resources,
+        preloader=_create_preloader(resources),
+        settings=settings.loading,
+        screen_size=screen_size,
+        target_fps=settings.display.fps,
+        next_scene=STARTUP_SCENE,
+    )
+    return SceneManager(scene_factories, initial_scene=loading_scene)
 
 
 def _create_preloader(resources: ResourceManager) -> AssetPreloader:
@@ -55,39 +90,27 @@ def _create_preloader(resources: ResourceManager) -> AssetPreloader:
     return AssetPreloader(build_preload_tasks(resources, include_sounds=sounds_available))
 
 
-def _run_game_loop(settings: GameSettings, preloader: AssetPreloader) -> None:
+def _run_game_loop(settings: GameSettings, scene_manager: SceneManager, screen: pygame.Surface) -> None:
     clock = pygame.time.Clock()
-    loading_started_at = time.perf_counter()
+    delta_time = 0.0
     running = True
 
     while running:
         for event in pygame.event.get():
+            # Closing the window is an application-level concern, handled
+            # the same way in every scene; everything else goes to the scene.
             if event.type == pygame.QUIT:
                 running = False
+            else:
+                scene_manager.handle_event(event)
 
-        # Temporary: once the state machine exists, this becomes the update
-        # step of the loading state, which will also draw the progress.
-        if not preloader.is_complete:
-            _load_next_asset(preloader, loading_started_at)
-
+        scene_manager.update(delta_time)
+        scene_manager.render(screen)
         pygame.display.flip()
-        clock.tick(settings.display.fps)
 
-
-def _load_next_asset(preloader: AssetPreloader, loading_started_at: float) -> None:
-    task = preloader.load_next()
-    if task is not None:
-        logger.debug(
-            strings.LOG_ASSET_LOADED.format(
-                label=task.label, index=preloader.completed_count, total=preloader.total_count
-            )
-        )
-    if preloader.is_complete:
-        logger.info(
-            strings.LOG_PRELOAD_COMPLETE.format(
-                count=preloader.total_count, seconds=time.perf_counter() - loading_started_at
-            )
-        )
+        # tick() caps the frame rate and returns the real time since the
+        # previous frame; scenes use it so speed does not depend on FPS.
+        delta_time = clock.tick(settings.display.fps) / MILLISECONDS_PER_SECOND
 
 
 def main() -> int:
@@ -97,7 +120,7 @@ def main() -> int:
     except (SettingsError, AssetLoadError) as error:
         logger.error(strings.LOG_STARTUP_FAILED.format(error=error))
         return EXIT_FAILURE
-    return 0
+    return EXIT_SUCCESS
 
 
 if __name__ == "__main__":

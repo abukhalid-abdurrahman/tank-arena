@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from paths import SETTINGS_FILE
-from settings import DisplaySettings, GameSettings, SettingsError, load_settings
+from settings import DisplaySettings, GameSettings, LoadingSettings, SettingsError, load_settings
 
 
 def write_settings(directory: Path, content: object) -> Path:
@@ -108,3 +108,37 @@ def test_loaded_settings_are_immutable(tmp_path):
 
     with pytest.raises(AttributeError):
         settings.display.fps = 1
+
+
+def test_loading_section_is_loaded(tmp_path):
+    path = write_settings(tmp_path, {"loading": {"min_loading_duration": 2.5, "dots_step_interval": 0.3}})
+
+    assert load_settings(path).loading == LoadingSettings(min_loading_duration=2.5, dots_step_interval=0.3)
+
+
+def test_integer_duration_is_accepted_as_float(tmp_path):
+    loading = load_settings(write_settings(tmp_path, {"loading": {"min_loading_duration": 2}})).loading
+
+    assert loading.min_loading_duration == 2.0
+    assert isinstance(loading.min_loading_duration, float)
+
+
+@pytest.mark.parametrize(
+    ("loading", "expected_message"),
+    [
+        pytest.param({"min_loading_duration": -1.0}, "min_loading_duration' must be >= 0.0", id="negative duration"),
+        pytest.param({"min_loading_duration": "1s"}, "must be of type float", id="string duration"),
+        pytest.param({"dots_step_interval": 0.0}, "dots_step_interval' must be >= 0.05", id="zero interval"),
+    ],
+)
+def test_invalid_loading_values_are_rejected(tmp_path, loading, expected_message):
+    with pytest.raises(SettingsError) as error:
+        load_settings(write_settings(tmp_path, {"loading": loading}))
+
+    assert expected_message in str(error.value)
+
+
+def test_zero_minimum_duration_is_allowed(tmp_path):
+    path = write_settings(tmp_path, {"loading": {"min_loading_duration": 0.0}})
+
+    assert load_settings(path).loading.min_loading_duration == 0.0

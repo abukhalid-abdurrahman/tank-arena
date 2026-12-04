@@ -26,6 +26,9 @@ MIN_WINDOW_HEIGHT = 360
 # Above this, the frame cap no longer protects the CPU in any meaningful way.
 MAX_FPS = 240
 
+# Faster steps than this are a blur rather than a readable animation.
+MIN_ANIMATION_STEP_INTERVAL = 0.05
+
 
 def bounded(default: Any, *, minimum: Optional[float] = None, maximum: Optional[float] = None) -> Any:
     """Declare a numeric setting with a default value and an inclusive valid range."""
@@ -45,7 +48,19 @@ class DisplaySettings:
 
 
 @dataclass(frozen=True)
+class LoadingSettings:
+    """Loading screen timing, in seconds."""
+
+    # The screen stays visible at least this long so the player can recognize
+    # it; it never delays the loading work itself.
+    min_loading_duration: float = bounded(1.0, minimum=0.0)
+    # Time between "Loading." -> "Loading.." -> "Loading..." steps.
+    dots_step_interval: float = bounded(0.4, minimum=MIN_ANIMATION_STEP_INTERVAL)
+
+
+@dataclass(frozen=True)
 class GameSettings:
     """Root of the settings tree; each field is one section of the JSON file."""
 
     display: DisplaySettings = field(default_factory=DisplaySettings)
+    loading: LoadingSettings = field(default_factory=LoadingSettings)

@@ -23,6 +23,9 @@ ICO_INVALID = "Invalid .ico file: {reason}"
 
 # --- Log messages ----------------------------------------------------------
 LOG_SOUNDS_DISABLED = "Audio device unavailable; sounds will not be preloaded."
-LOG_ASSET_LOADED = "Loaded asset {label} ({index}/{total})"
 LOG_PRELOAD_COMPLETE = "Preloaded {count} assets in {seconds:.2f}s"
 LOG_STARTUP_FAILED = "Tanks Arena failed to start: {error}"
+
+# --- Scenes ----------------------------------------------------------------
+LOADING_TEXT = "Loading"
+SCENE_NOT_REGISTERED = "No scene registered for id {scene_id!r}"

@@ -3,5 +3,9 @@
     "width": 1280,
     "height": 720,
     "fps": 60
+  },
+  "loading": {
+    "min_loading_duration": 5.0,
+    "dots_step_interval": 0.4
   }
 }
