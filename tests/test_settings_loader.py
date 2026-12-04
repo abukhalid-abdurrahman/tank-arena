@@ -1,0 +1,110 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from paths import SETTINGS_FILE
+from settings import DisplaySettings, GameSettings, SettingsError, load_settings
+
+
+def write_settings(directory: Path, content: object) -> Path:
+    path = directory / "settings.json"
+    path.write_text(json.dumps(content), encoding="utf-8")
+    return path
+
+
+def test_project_settings_file_is_valid():
+    assert isinstance(load_settings(SETTINGS_FILE), GameSettings)
+
+
+def test_values_from_file_are_loaded(tmp_path):
+    path = write_settings(tmp_path, {"display": {"width": 1920, "height": 1080, "fps": 144}})
+
+    assert load_settings(path).display == DisplaySettings(width=1920, height=1080, fps=144)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param({}, id="empty file"),
+        pytest.param({"display": {}}, id="empty section"),
+    ],
+)
+def test_missing_keys_fall_back_to_defaults(tmp_path, content):
+    assert load_settings(write_settings(tmp_path, content)) == GameSettings()
+
+
+def test_partially_specified_section_keeps_defaults_for_the_rest(tmp_path):
+    path = write_settings(tmp_path, {"display": {"fps": 30}})
+
+    assert load_settings(path).display == DisplaySettings(fps=30)
+
+
+@pytest.mark.parametrize(
+    ("display", "expected_message"),
+    [
+        pytest.param({"width": "1280"}, "display.width' must be of type int", id="string instead of int"),
+        pytest.param({"fps": 60.5}, "display.fps' must be of type int", id="float instead of int"),
+        pytest.param({"fps": True}, "display.fps' must be of type int", id="bool instead of int"),
+        pytest.param({"width": 100}, "display.width' must be >= 640", id="width below minimum"),
+        pytest.param({"height": 0}, "display.height' must be >= 360", id="height below minimum"),
+        pytest.param({"fps": 0}, "display.fps' must be >= 1", id="fps below minimum"),
+        pytest.param({"fps": 1000}, "display.fps' must be <= 240", id="fps above maximum"),
+        pytest.param({"widht": 1280}, "Unknown setting(s) in 'display': widht", id="typo in key"),
+    ],
+)
+def test_invalid_display_values_are_rejected(tmp_path, display, expected_message):
+    path = write_settings(tmp_path, {"display": display})
+
+    with pytest.raises(SettingsError) as error:
+        load_settings(path)
+
+    assert expected_message in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("width", 640), ("height", 360), ("fps", 1), ("fps", 240)],
+    ids=["width at minimum", "height at minimum", "fps at minimum", "fps at maximum"],
+)
+def test_boundary_values_are_accepted(tmp_path, key, value):
+    path = write_settings(tmp_path, {"display": {key: value}})
+
+    assert getattr(load_settings(path).display, key) == value
+
+
+def test_unknown_section_is_rejected(tmp_path):
+    path = write_settings(tmp_path, {"graphics": {}})
+
+    with pytest.raises(SettingsError, match="Unknown setting.*<root>.*graphics"):
+        load_settings(path)
+
+
+@pytest.mark.parametrize(
+    ("content", "location"),
+    [([1, 2], "<root>"), ({"display": 5}, "display")],
+    ids=["root is a list", "section is a number"],
+)
+def test_non_object_sections_are_rejected(tmp_path, content, location):
+    with pytest.raises(SettingsError, match=f"'{location}' must be a JSON object"):
+        load_settings(write_settings(tmp_path, content))
+
+
+def test_missing_file_raises_settings_error(tmp_path):
+    with pytest.raises(SettingsError, match="not found"):
+        load_settings(tmp_path / "absent.json")
+
+
+def test_malformed_json_reports_line_number(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{\n  "display": {,}\n}', encoding="utf-8")
+
+    with pytest.raises(SettingsError, match="line 2"):
+        load_settings(path)
+
+
+def test_loaded_settings_are_immutable(tmp_path):
+    settings = load_settings(write_settings(tmp_path, {}))
+
+    with pytest.raises(AttributeError):
+        settings.display.fps = 1

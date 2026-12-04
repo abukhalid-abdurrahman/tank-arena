@@ -1,0 +1,5 @@
+[tool.pytest.ini_options]
+# Game modules live in src/ and import each other as top-level modules
+# (e.g. ``from settings import ...``), exactly as when running src/main.py.
+pythonpath = ["src"]
+testpaths = ["tests"]
