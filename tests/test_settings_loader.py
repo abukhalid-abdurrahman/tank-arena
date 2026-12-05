@@ -373,3 +373,34 @@ def test_combat_sections_are_loaded(tmp_path):
     assert loaded.tank.max_health == 150
     assert (loaded.tank.weapon.cooldown, loaded.tank.weapon.projectile.speed) == (0.2, 900)
     assert loaded.effects.explosion.size == 80
+
+
+def test_audio_section_is_loaded(tmp_path):
+    audio = {"effects_volume": 0.5, "music_volume": 0.1, "muted": True, "mute_key": "f9", "channels": 32}
+
+    loaded = load_settings(write_settings(tmp_path, {"audio": audio})).audio
+
+    assert (loaded.effects_volume, loaded.music_volume, loaded.muted, loaded.mute_key, loaded.channels) == (
+        0.5,
+        0.1,
+        True,
+        "f9",
+        32,
+    )
+
+
+@pytest.mark.parametrize(
+    ("audio", "expected_message"),
+    [
+        pytest.param({"effects_volume": 1.5}, "audio.effects_volume' must be <= 1", id="effects too loud"),
+        pytest.param({"music_volume": -0.1}, "audio.music_volume' must be >= 0", id="negative music volume"),
+        pytest.param({"channels": 4}, "audio.channels' must be >= 8", id="too few channels"),
+        pytest.param({"muted": "yes"}, "audio.muted' must be of type bool", id="mute not a bool"),
+        pytest.param({"mute_key": "SPACE"}, "mute key 'SPACE' is also bound to player 1", id="mute key taken"),
+    ],
+)
+def test_invalid_audio_settings_are_rejected(tmp_path, audio, expected_message):
+    with pytest.raises(SettingsError) as error:
+        load_settings(write_settings(tmp_path, {"audio": audio}))
+
+    assert expected_message in str(error.value)

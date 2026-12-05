@@ -1,12 +1,17 @@
 """Tank composition, the tank factory and the Battle scene, using fake resources."""
 
+import dataclasses
+
 import pygame
 import pytest
 
+from audio_fakes import make_mixer
 from combat_fakes import FakeResources, RecordingLauncher, fake_frames
 from components.ammunition_component import AmmunitionComponent
+from components.animation_component import AnimationComponent
 from components.audio_component import AudioComponent
 from components.collider_component import ColliderComponent
+from components.destructible_component import DestructibleComponent
 from components.dust_component import DustComponent
 from components.engine_sound_component import EngineSoundComponent
 from components.health_component import HealthComponent
@@ -25,7 +30,7 @@ from game_objects.tank_factory import TankFactory
 from input_system.actions import InputAction
 from input_system.player_input import PlayerInput
 from physics.collision_layers import CollisionLayer
-from resources.asset_catalog import SpriteId
+from resources.asset_catalog import MusicId, SpriteId
 from scenes.battle_scene import BattleScene
 from settings import BattleSettings, CombatEffectsSettings, PlayerSettings, PositionSettings, TankSettings
 from ui.colors import BLACK
@@ -49,6 +54,7 @@ def make_factory(resources=None, launcher=None):
         GroundDecals(SCREEN_SIZE),
         EffectFactory(CombatEffectsSettings(), fake_frames),
         launcher or RecordingLauncher(),
+        make_mixer()[0],
     )
 
 
@@ -66,6 +72,7 @@ def test_tank_is_composed_of_physics_movement_combat_effects_and_presentation():
         AudioComponent,
         EngineSoundComponent,
         HealthComponent,
+        DestructibleComponent,
         TeamComponent,
         AmmunitionComponent,
         WeaponComponent,
@@ -112,8 +119,11 @@ class FakeInputSystem:
         return self.players.setdefault(player_id, PlayerInput(player_id))
 
 
-def entered_battle(input_system=None):
-    scene = BattleScene(FakeResources(), BattleSettings(), input_system or FakeInputSystem(), SCREEN_SIZE)
+def entered_battle(input_system=None, settings=None):
+    mixer, _ = make_mixer()
+    scene = BattleScene(
+        FakeResources(), settings or BattleSettings(), input_system or FakeInputSystem(), SCREEN_SIZE, mixer
+    )
     scene.on_enter()
     return scene
 
@@ -225,3 +235,35 @@ def test_battle_projectiles_join_the_scene_and_physics_and_hit_the_enemy():
     assert health.current == health.maximum - TankSettings().weapon.projectile.damage
     assert projectiles_in(scene) == []
     assert shell not in scene.physics.objects
+
+
+def test_battle_plays_the_background_music():
+    assert BattleScene.music is MusicId.BACKGROUND
+
+
+def test_a_tank_without_health_explodes_and_leaves_the_battle_but_its_explosion_stays():
+    weak_tanks = dataclasses.replace(BattleSettings().tank, max_health=TankSettings().weapon.projectile.damage)
+    input_system = FakeInputSystem()
+    scene = entered_battle(input_system, BattleSettings(tank=weak_tanks))
+    player_one, player_two = scene.tanks
+    input_system.player(1).apply({InputAction.SHOOT: 1.0})
+    scene.update(1 / 60)
+    input_system.player(1).apply({InputAction.SHOOT: 0.0})
+
+    while not player_two.is_destroyed:
+        scene.update(1 / 60)
+
+    assert scene.tanks == (player_one,)
+    assert player_two not in scene.physics.objects
+    # The explosion is its own object at the wreck's last position, still playing after the tank is gone.
+    wreck_position = player_two.transform.position
+    explosions = [
+        game_object
+        for game_object in scene.game_objects
+        if game_object.has_component(AnimationComponent) and game_object.transform.position == wreck_position
+    ]
+    assert explosions
+
+    for _ in range(300):
+        scene.update(1 / 60)
+    assert list(scene.game_objects) == [player_one]

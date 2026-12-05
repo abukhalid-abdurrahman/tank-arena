@@ -68,3 +68,7 @@ HEALTH_NOT_POSITIVE = "Maximum health must be positive, got {maximum}."
 DAMAGE_NEGATIVE = "Damage cannot be negative, got {amount}."
 DURATION_NEGATIVE = "Duration cannot be negative, got {duration}."
 ANIMATION_WITHOUT_FRAMES = "An animation needs at least one frame."
+
+# --- Audio -------------------------------------------------------------------
+AUDIO_MUTE_KEY_TAKEN = "mute key {key_name!r} is also bound to player {player_id}"
+AUDIO_UNKNOWN_MUTE_KEY = "Unknown mute key name {key_name!r}"

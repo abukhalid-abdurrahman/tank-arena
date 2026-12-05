@@ -1,14 +1,21 @@
 """Central owner of the active scene and of scene transitions."""
 
-from typing import Callable, Dict, Mapping, Optional
+from typing import Callable, Dict, Mapping, Optional, Protocol
 
 import pygame
 
 import strings
+from resources.asset_catalog import MusicId
 from scenes.scene import Scene
 from scenes.scene_id import SceneId
 
 SceneFactory = Callable[[], Scene]
+
+
+class MusicPlayer(Protocol):
+    """Plays one music track at a time; ``AudioMixer`` satisfies this."""
+
+    def play_music(self, music_id: Optional[MusicId]) -> None: ...
 
 
 class SceneNotRegisteredError(LookupError):
@@ -25,10 +32,16 @@ class SceneManager:
     factory when the game is assembled in ``main.py``.
     """
 
-    def __init__(self, scene_factories: Mapping[SceneId, SceneFactory], initial_scene: Scene) -> None:
+    def __init__(
+        self,
+        scene_factories: Mapping[SceneId, SceneFactory],
+        initial_scene: Scene,
+        music: Optional[MusicPlayer] = None,
+    ) -> None:
         self._scene_factories: Dict[SceneId, SceneFactory] = dict(scene_factories)
+        self._music = music
         self._current_scene = initial_scene
-        self._current_scene.on_enter()
+        self._enter_current_scene()
 
     @property
     def current_scene(self) -> Scene:
@@ -44,6 +57,13 @@ class SceneManager:
 
         self._current_scene.on_exit()
         self._current_scene = factory()
+        self._enter_current_scene()
+
+    def _enter_current_scene(self) -> None:
+        # Music follows the scene's declaration; a scene switch is the only
+        # moment it can change, so it is applied here and nowhere else.
+        if self._music is not None:
+            self._music.play_music(self._current_scene.music)
         self._current_scene.on_enter()
 
     def handle_event(self, event: pygame.event.Event) -> None:

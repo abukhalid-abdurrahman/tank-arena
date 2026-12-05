@@ -21,7 +21,7 @@ def test_particles_drift_and_age():
     pool.update(0.5)
 
     assert particle.position == Vector2(5, 0)
-    assert particle.life_fraction == pytest.approx(0.25)
+    assert particle.age == pytest.approx(0.5)
 
 
 def test_particles_die_at_the_end_of_their_lifetime():

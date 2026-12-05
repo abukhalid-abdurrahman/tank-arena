@@ -5,6 +5,7 @@ from typing import Optional
 
 import pygame
 
+from resources.asset_catalog import MusicId
 from scenes.scene_id import SceneId
 
 
@@ -21,9 +22,14 @@ class Scene(ABC):
     test check a transition by checking a return value.
 
     Only ``render`` is abstract: the other hooks default to "do nothing"
-    because many simple scenes (like the current Battle placeholder) need
-    no setup, input or logic.
+    because many simple scenes need no setup, input or logic.
+
+    ``music`` *declares* the track a scene wants (None = silence). The
+    SceneManager applies it on every switch, so no scene starts or stops
+    music itself, and the same track continues across scenes that share it.
     """
+
+    music: Optional[MusicId] = None
 
     def on_enter(self) -> None:
         """Prepare the scene before its first frame (e.g. fetch and scale assets)."""

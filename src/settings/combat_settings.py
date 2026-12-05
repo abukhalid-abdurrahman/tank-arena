@@ -84,8 +84,8 @@ class EffectSettings:
 
 
 @dataclass(frozen=True)
-class ImpactSettings:
-    """What a projectile impact looks and sounds like."""
+class EffectBurstSettings:
+    """What one combat event (an impact, a destroyed tank) looks and sounds like."""
 
     # Effects are drawn in this order (later ones on top).
     effects: Tuple[EffectId, ...]
@@ -110,16 +110,31 @@ class CombatEffectsSettings:
             AnimationSheetId.SMOKE_CLOUD, frame_duration=0.12, size=44.0, opacity=0.75, offset=OffsetSettings(0.0, -6.0)
         )
     )
+    # The same sheets drawn bigger and slower for a destroyed tank.
+    large_explosion: EffectSettings = field(
+        default_factory=lambda: EffectSettings(AnimationSheetId.EXPLOSION, frame_duration=0.09, size=130.0)
+    )
+    large_smoke: EffectSettings = field(
+        default_factory=lambda: EffectSettings(
+            AnimationSheetId.SMOKE_CLOUD, frame_duration=0.3, size=100.0, opacity=0.8, offset=OffsetSettings(0.0, -12.0)
+        )
+    )
     # A hit that damaged its target.
-    target_hit: ImpactSettings = field(
-        default_factory=lambda: ImpactSettings(
-            effects=(EffectId.SMOKE, EffectId.EXPLOSION, EffectId.BULLET_IMPACT), sound=SoundId.EXPLOSION
+    target_hit: EffectBurstSettings = field(
+        default_factory=lambda: EffectBurstSettings(
+            effects=(EffectId.SMOKE, EffectId.EXPLOSION, EffectId.BULLET_IMPACT), sound=SoundId.PLAYER_DAMAGE
         )
     )
     # A hit on anything that took no damage: a wall, a crate, a teammate.
-    obstacle_hit: ImpactSettings = field(
-        default_factory=lambda: ImpactSettings(
+    obstacle_hit: EffectBurstSettings = field(
+        default_factory=lambda: EffectBurstSettings(
             effects=(EffectId.SMOKE, EffectId.BULLET_IMPACT), sound=SoundId.PROJECTILE_IMPACT
+        )
+    )
+    # A tank whose health ran out.
+    tank_destroyed: EffectBurstSettings = field(
+        default_factory=lambda: EffectBurstSettings(
+            effects=(EffectId.LARGE_SMOKE, EffectId.LARGE_EXPLOSION), sound=SoundId.EXPLOSION
         )
     )
 
@@ -132,4 +147,6 @@ class CombatEffectsSettings:
             EffectId.BULLET_IMPACT: self.bullet_impact,
             EffectId.EXPLOSION: self.explosion,
             EffectId.SMOKE: self.smoke,
+            EffectId.LARGE_EXPLOSION: self.large_explosion,
+            EffectId.LARGE_SMOKE: self.large_smoke,
         }

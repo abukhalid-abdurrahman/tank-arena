@@ -8,6 +8,7 @@ from pygame.math import Vector2
 
 from components.component import Component
 from components.rigid_body_component import RigidBodyComponent
+from effects.animation import AnimationClip, draw_frame
 from effects.particle_pool import ParticlePool
 from settings import DustSettings
 
@@ -23,9 +24,12 @@ class DustComponent(Component):
     second really averages 12.5 at any frame rate. Particles live in world
     space, so dust stays where it was kicked up while the tank drives on.
 
-    Each particle is drawn with the sprite-sheet frame that matches its
-    age (small puff -> big cloud -> dissipating), so it grows and fades
-    without per-particle scaling or alpha work at render time.
+    Each particle plays the smoke clip over its lifetime (small puff ->
+    big cloud -> dissipating): the clip's frame duration is the lifetime
+    divided by the frame count, and the particle's age picks the frame.
+    The pool decides how long a particle lives; the shared AnimationClip
+    decides which frame that age shows, exactly as for every other effect.
+    No per-particle scaling or alpha work happens at render time.
 
     ``rng`` is injectable so tests get deterministic dust.
     """
@@ -38,7 +42,7 @@ class DustComponent(Component):
         rng: Optional[random.Random] = None,
     ) -> None:
         super().__init__()
-        self._frames = tuple(frames)
+        self._clip = AnimationClip(frames=tuple(frames), frame_duration=settings.lifetime / len(frames))
         self._settings = settings
         self._full_speed = full_speed
         self._rng = rng or random.Random()
@@ -66,10 +70,8 @@ class DustComponent(Component):
             self._emit_one()
 
     def render(self, surface: pygame.Surface) -> None:
-        last_frame = len(self._frames) - 1
         for particle in self._pool.alive_particles():
-            frame = self._frames[min(int(particle.life_fraction * len(self._frames)), last_frame)]
-            surface.blit(frame, frame.get_rect(center=(round(particle.position.x), round(particle.position.y))))
+            draw_frame(surface, self._clip.frame_at(particle.age), particle.position, 0.0, self._clip)
 
     def on_destroy(self) -> None:
         self._pool.clear()

@@ -28,6 +28,28 @@ def test_player_shows_the_frame_for_the_elapsed_time(elapsed, expected_frame):
     assert player.frame_index == expected_frame
 
 
+@pytest.mark.parametrize("step", [1 / 30, 1 / 60, 1 / 144], ids=["30 FPS", "60 FPS", "144 FPS"])
+def test_playback_takes_the_same_time_at_any_frame_rate(step):
+    player = AnimationPlayer(make_clip(), autoplay=True)
+    frames_seen, elapsed = [], 0.0
+
+    while player.is_playing:
+        frames_seen.append(player.frame_index)
+        player.advance(step)
+        elapsed += step
+
+    # The clip lasts 0.3 s however the time is sliced (it ends within one frame of that).
+    assert 0.3 <= elapsed + 1e-9 < 0.3 + step
+    assert sorted(set(frames_seen)) == [0, 1, 2]
+    assert frames_seen == sorted(frames_seen)  # frames only ever move forward
+
+
+def test_clip_maps_any_elapsed_time_to_a_frame_and_holds_the_last_one():
+    clip = make_clip()
+
+    assert [clip.frame_index_at(elapsed) for elapsed in (0.0, 0.1, 0.2, 5.0)] == [0, 1, 2, 2]
+
+
 def test_player_stops_after_the_last_frame_has_been_shown():
     player = AnimationPlayer(make_clip(), autoplay=True)
 

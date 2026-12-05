@@ -103,3 +103,32 @@ def test_physics_knows_nothing_about_combat(module):
 def test_damage_reception_does_not_know_about_projectiles():
     forbidden = ("combat", "game_objects.projectile", "components.projectile_component")
     assert forbidden_imports(Path("components/health_component.py"), forbidden) == []
+
+
+def uses_pygame_mixer(path):
+    """True if the code (not just a comment or docstring) refers to ``pygame.mixer``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return any(
+        isinstance(node, ast.Attribute) and ast.unparse(node).startswith("pygame.mixer") for node in ast.walk(tree)
+    )
+
+
+def test_only_the_audio_mixer_and_the_resource_loader_touch_pygames_mixer():
+    # Everyone else asks the AudioMixer for sounds, by id.
+    users = {str(path.relative_to(SOURCE_ROOT)) for path in SOURCE_ROOT.rglob("*.py") if uses_pygame_mixer(path)}
+    assert users <= {"audio/audio_mixer.py", "resources/resource_manager.py", "main.py"}
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "game_objects/tank.py",
+        "game_objects/projectile.py",
+        "components/weapon_component.py",
+        "components/projectile_component.py",
+        "components/destructible_component.py",
+    ],
+)
+def test_gameplay_objects_do_not_depend_on_audio_or_effect_details(module):
+    forbidden = ("audio.mute_hotkey", "effects.combat_effects", "pygame.mixer")
+    assert forbidden_imports(Path(module), forbidden) == []

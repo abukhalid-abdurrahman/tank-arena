@@ -1,5 +1,9 @@
 import pytest
 
+from audio_fakes import make_mixer
+from resources.asset_catalog import MusicId
+from scenes.loading_scene import LoadingScene
+from scenes.main_menu_scene import MainMenuScene
 from scenes.scene import Scene
 from scenes.scene_id import SceneId
 from scenes.scene_manager import SceneManager, SceneNotRegisteredError
@@ -112,3 +116,50 @@ def test_switching_to_unregistered_scene_fails_and_keeps_current_scene():
 
     assert manager.current_scene.name == "loading"
     assert "exit loading" not in journal
+
+
+# --- Scene music -----------------------------------------------------------------
+
+
+class MusicScene(RecordingScene):
+    def __init__(self, name, journal, music):
+        super().__init__(name, journal)
+        self.music = music
+
+
+def test_each_scene_switch_applies_the_scenes_declared_music():
+    mixer, backend = make_mixer()
+    journal = []
+    factories = {
+        SceneId.MAIN_MENU: lambda: MusicScene("menu", journal, MusicId.BACKGROUND),
+        SceneId.BATTLE: lambda: MusicScene("battle", journal, MusicId.BACKGROUND),
+    }
+    manager = SceneManager(factories, MusicScene("loading", journal, None), music=mixer)
+    assert mixer.current_music is None
+
+    manager.switch_to(SceneId.MAIN_MENU)
+    manager.switch_to(SceneId.BATTLE)
+
+    # Menu -> battle share the track: it was loaded once and keeps playing.
+    assert [call[0] for call in backend.music.calls] == ["load", "play"]
+    assert mixer.current_music is MusicId.BACKGROUND
+
+
+def test_switching_to_a_silent_scene_fades_the_music_out():
+    mixer, backend = make_mixer()
+    journal = []
+    factories = {SceneId.MAIN_MENU: lambda: MusicScene("menu", journal, None)}
+    manager = SceneManager(factories, MusicScene("battle", journal, MusicId.BACKGROUND), music=mixer)
+
+    manager.switch_to(SceneId.MAIN_MENU)
+
+    assert backend.music.calls[-1][0] == "fadeout"
+
+
+@pytest.mark.parametrize(
+    ("scene_class", "expected"),
+    [(LoadingScene, None), (MainMenuScene, MusicId.BACKGROUND)],
+    ids=["loading is silent", "main menu has music"],
+)
+def test_scenes_declare_their_music(scene_class, expected):
+    assert scene_class.music is expected

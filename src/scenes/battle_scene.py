@@ -2,19 +2,19 @@
 
 Current state: both players drive their tanks around an empty arena and
 shoot at each other. Tanks collide with each other and the window edges;
-shells damage the enemy tank. Round management (what happens at zero
-health) arrives in a later step.
+shells damage the enemy tank, and a tank with no health left explodes and
+is removed. Round management (who won, what comes next) arrives later.
 """
 
 from typing import Optional, Tuple
 
 import pygame
 
-from components.audio_component import AudioComponent
+from audio.audio_mixer import AudioMixer
 from components.collider_component import ColliderComponent
 from effects.effect_factory import EffectFactory
 from effects.ground_decals import GroundDecals
-from effects.impact_effects import ImpactEffects
+from effects.combat_effects import CombatEffects
 from game_objects.game_object import GameObject
 from game_objects.game_object_collection import GameObjectCollection
 from game_objects.projectile_factory import ProjectileFactory
@@ -24,6 +24,7 @@ from input_system.input_system import InputSystem
 from physics.fixed_timestep import FixedTimestep
 from physics.physics_system import PhysicsSystem
 from physics.world_bounds import WorldBounds
+from resources.asset_catalog import MusicId
 from resources.resource_manager import ResourceManager
 from scenes.scene import Scene
 from scenes.scene_id import SceneId
@@ -49,8 +50,10 @@ class BattleScene(Scene):
 
     * ``_spawn`` is the single way new objects (shells, explosions) enter
       the battle: into the object collection and, if solid, into physics,
-    * the ProjectileFactory reports impacts to ImpactEffects.
+    * projectile impacts and destroyed tanks are reported to CombatEffects.
     """
+
+    music = MusicId.BACKGROUND
 
     def __init__(
         self,
@@ -58,8 +61,10 @@ class BattleScene(Scene):
         settings: BattleSettings,
         input_system: InputSystem,
         world_size: Tuple[int, int],
+        audio: AudioMixer,
     ) -> None:
         self._resources = resources
+        self._audio = audio
         self._settings = settings
         self._input_system = input_system
         physics = settings.physics
@@ -86,12 +91,17 @@ class BattleScene(Scene):
 
     def on_enter(self) -> None:
         effects = EffectFactory(self._settings.effects, self._resources.get_animation_frames)
-        # One scene-owned "speaker" plays sounds that belong to no surviving
-        # object (an impact outlives the shell that caused it).
-        arena_audio = self._spawn(GameObject()).add_component(AudioComponent(self._resources))
-        impact_effects = ImpactEffects(effects, self._settings.effects, self._spawn, arena_audio)
-        projectiles = ProjectileFactory(self._resources, self._spawn, on_impact=impact_effects)
-        tanks = TankFactory(self._settings.tank, self._resources, self._ground, effects, projectiles)
+        combat_effects = CombatEffects(effects, self._settings.effects, self._spawn, self._audio)
+        projectiles = ProjectileFactory(self._resources, self._spawn, on_impact=combat_effects.on_impact)
+        tanks = TankFactory(
+            self._settings.tank,
+            self._resources,
+            self._ground,
+            effects,
+            projectiles,
+            self._audio,
+            on_destroyed=combat_effects.on_destroyed,
+        )
         for player in self._settings.players:
             self._spawn(tanks.create(player, self._input_system.player(player.player_id)))
 

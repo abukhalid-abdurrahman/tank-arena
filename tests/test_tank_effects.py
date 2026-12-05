@@ -6,19 +6,18 @@ import pygame
 import pytest
 from pygame.math import Vector2
 
+from audio_fakes import make_mixer
 from components.audio_component import AudioComponent
 from components.dust_component import DustComponent
 from components.engine_sound_component import EngineSoundComponent
 from components.rigid_body_component import RigidBodyComponent
 from components.track_marks_component import TrackMarksComponent
 from game_objects.game_object import GameObject
-from resources.asset_catalog import SoundId
 from settings import DustSettings, EngineSoundSettings
 
 FULL_SPEED = 200.0
 FULL_TURN_RATE = 100.0
 FRAME = 1 / 60
-MIXER_PARAMETERS = (44100, -16, 2)
 
 
 def moving_object(speed=0.0, rotation=0.0):
@@ -142,65 +141,28 @@ def test_track_mark_density_is_the_same_at_any_speed():
 ENGINE = EngineSoundSettings(idle_volume=0.1, max_volume=0.5, tracks_max_volume=0.4, volume_change_rate=100.0)
 
 
-class FakeChannel:
-    def __init__(self):
-        self.volume = None
-        self.state = "playing"
-
-    def set_volume(self, volume):
-        self.volume = volume
-
-    def pause(self):
-        self.state = "paused"
-
-    def unpause(self):
-        self.state = "playing"
-
-    def stop(self):
-        self.state = "stopped"
-
-
-class FakeLoopingSound:
-    def __init__(self):
-        self.channel = FakeChannel()
-
-    def play(self, loops=0):
-        return self.channel
-
-
-class FakeSoundSource:
-    def __init__(self):
-        self.sounds = {}
-
-    def get_sound(self, sound_id):
-        return self.sounds.setdefault(sound_id, FakeLoopingSound())
-
-    def channel(self, sound_id):
-        return self.sounds[sound_id].channel
-
-
-@pytest.fixture
-def mixer_available(monkeypatch):
-    monkeypatch.setattr(pygame.mixer, "get_init", lambda: MIXER_PARAMETERS)
-
-
-def with_engine(speed=0.0, turn_rate=0.0):
+def with_engine(speed=0.0, turn_rate=0.0, settings=ENGINE):
     game_object = moving_object(speed)
     game_object.get_component(RigidBodyComponent).angular_velocity = turn_rate
-    source = FakeSoundSource()
-    game_object.add_component(AudioComponent(source))
-    engine = game_object.add_component(EngineSoundComponent(ENGINE, FULL_SPEED, FULL_TURN_RATE))
-    return game_object, engine, source
+    mixer, backend = make_mixer(effects_volume=1.0)
+    game_object.add_component(AudioComponent(mixer))
+    engine = game_object.add_component(EngineSoundComponent(settings, FULL_SPEED, FULL_TURN_RATE))
+    return game_object, engine, backend
 
 
-def test_engine_idles_quietly_while_standing_still(mixer_available):
-    game_object, engine, source = with_engine()
+def loop_channel(backend, sound_id):
+    (channel,) = [channel for channel in backend.channels if channel.sound is sound_id]
+    return channel
+
+
+def test_engine_idles_quietly_while_standing_still():
+    game_object, engine, backend = with_engine()
 
     run_frames(game_object, 0.5, move=False)
 
     assert engine.effort == 0
-    assert source.channel(ENGINE.engine_sound).volume == pytest.approx(ENGINE.idle_volume)
-    assert source.channel(ENGINE.tracks_sound).volume == 0
+    assert loop_channel(backend, ENGINE.engine_sound).volume == pytest.approx(ENGINE.idle_volume)
+    assert loop_channel(backend, ENGINE.tracks_sound).volume == 0
 
 
 @pytest.mark.parametrize(
@@ -212,57 +174,48 @@ def test_engine_idles_quietly_while_standing_still(mixer_available):
         pytest.param(FULL_SPEED / 4, FULL_TURN_RATE / 2, 0.5, id="the harder of driving and turning"),
     ],
 )
-def test_engine_volume_follows_effort(mixer_available, speed, turn_rate, expected_effort):
-    game_object, engine, source = with_engine(speed, turn_rate)
+def test_engine_volume_follows_effort(speed, turn_rate, expected_effort):
+    game_object, engine, backend = with_engine(speed, turn_rate)
 
     run_frames(game_object, 0.5, move=False)
 
     assert engine.effort == pytest.approx(expected_effort)
     expected_volume = ENGINE.idle_volume + (ENGINE.max_volume - ENGINE.idle_volume) * expected_effort
-    assert source.channel(ENGINE.engine_sound).volume == pytest.approx(expected_volume)
-    assert source.channel(ENGINE.tracks_sound).volume == pytest.approx(ENGINE.tracks_max_volume * expected_effort)
+    assert loop_channel(backend, ENGINE.engine_sound).volume == pytest.approx(expected_volume)
+    assert loop_channel(backend, ENGINE.tracks_sound).volume == pytest.approx(ENGINE.tracks_max_volume * expected_effort)
 
 
-def test_engine_volume_changes_smoothly(mixer_available):
-    slow_settings = EngineSoundSettings(volume_change_rate=1.0)
-    game_object = moving_object(FULL_SPEED)
-    game_object.add_component(AudioComponent(FakeSoundSource()))
-    engine = game_object.add_component(EngineSoundComponent(slow_settings, FULL_SPEED, FULL_TURN_RATE))
+def test_engine_loops_start_once_and_are_never_restarted():
+    game_object, _, backend = with_engine(FULL_SPEED)
+
+    run_frames(game_object, 1.0, move=False)
+
+    assert [channel.sound for channel in backend.channels] == [ENGINE.engine_sound, ENGINE.tracks_sound]
+
+
+def test_engine_volume_changes_smoothly():
+    game_object, engine, _ = with_engine(FULL_SPEED, settings=EngineSoundSettings(volume_change_rate=1.0))
 
     game_object.update(0.25)
 
     assert engine.effort == pytest.approx(0.25)
 
 
-def test_engine_loops_pause_with_the_object_and_stop_when_destroyed(mixer_available):
-    game_object, _, source = with_engine(FULL_SPEED)
+def test_engine_stops_when_the_tank_is_destroyed():
+    game_object, _, backend = with_engine(FULL_SPEED)
     run_frames(game_object, 0.1, move=False)
-    channels = [source.channel(ENGINE.engine_sound), source.channel(ENGINE.tracks_sound)]
-
-    game_object.set_active(False)
-    assert [channel.state for channel in channels] == ["paused", "paused"]
-
-    game_object.set_active(True)
-    assert [channel.state for channel in channels] == ["playing", "playing"]
 
     game_object.destroy()
-    assert [channel.state for channel in channels] == ["stopped", "stopped"]
-    assert game_object.get_component(AudioComponent).looping_sounds == ()
+
+    assert [channel.state for channel in backend.channels] == ["stopped", "stopped"]
 
 
-def test_engine_is_silent_without_an_audio_device(monkeypatch):
-    monkeypatch.setattr(pygame.mixer, "get_init", lambda: None)
-    game_object, _, source = with_engine(FULL_SPEED)
+def test_engine_is_silent_without_an_audio_device():
+    game_object = moving_object(FULL_SPEED)
+    mixer, backend = make_mixer(enabled=False)
+    game_object.add_component(AudioComponent(mixer))
+    game_object.add_component(EngineSoundComponent(ENGINE, FULL_SPEED, FULL_TURN_RATE))
 
     run_frames(game_object, 0.1, move=False)
 
-    assert source.sounds == {}
-
-
-def test_start_loop_twice_keeps_one_loop(mixer_available):
-    audio = GameObject().add_component(AudioComponent(FakeSoundSource()))
-
-    audio.start_loop(SoundId.TANK_ENGINE, 0.5)
-    audio.start_loop(SoundId.TANK_ENGINE, 0.5)
-
-    assert audio.looping_sounds == (SoundId.TANK_ENGINE,)
+    assert backend.channels == []

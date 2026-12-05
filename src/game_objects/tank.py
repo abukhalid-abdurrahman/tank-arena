@@ -7,10 +7,12 @@ from typing import Optional, Tuple
 import pygame
 from pygame.math import Vector2
 
+from audio.audio_mixer import AudioMixer
 from combat.launch import ProjectileLauncher
 from components.ammunition_component import AmmunitionComponent
-from components.audio_component import AudioComponent, SoundSource
+from components.audio_component import AudioComponent
 from components.collider_component import ColliderComponent
+from components.destructible_component import DestroyedListener, DestructibleComponent
 from components.dust_component import DustComponent
 from components.engine_sound_component import EngineSoundComponent
 from components.health_component import HealthComponent
@@ -54,6 +56,7 @@ class Tank(GameObject):
     ColliderComponent           solid hull footprint for the PhysicsSystem
     TankMovementComponent       player input -> velocity, with inertia
     HealthComponent             hit points; others subscribe to changes
+    DestructibleComponent       destroys the tank when health runs out
     TeamComponent               which side the tank fights for (its player)
     AmmunitionComponent         finite supply of shells
     WeaponComponent             Shoot input -> projectiles, with cooldown
@@ -82,9 +85,10 @@ class Tank(GameObject):
         settings: TankSettings,
         visuals: TankVisuals,
         player_input: PlayerInput,
-        sound_source: SoundSource,
+        audio: AudioMixer,
         ground: GroundDecals,
         launcher: ProjectileLauncher,
+        on_destroyed: Optional[DestroyedListener] = None,
         rng: Optional[random.Random] = None,
     ) -> None:
         super().__init__(position=position, rotation=direction_degrees, scale=(settings.scale, settings.scale))
@@ -104,7 +108,8 @@ class Tank(GameObject):
             )
         )
         self.add_component(TankMovementComponent(player_input, movement))
-        self.add_component(HealthComponent(settings.max_health))
+        health = self.add_component(HealthComponent(settings.max_health))
+        self.add_component(DestructibleComponent(health, on_destroyed))
         self.add_component(TeamComponent(player_id))
         self.add_component(AmmunitionComponent(ammunition.maximum, ammunition.initial))
         weapon = self.add_component(WeaponComponent(player_input, weapon_settings, launcher))
@@ -112,11 +117,11 @@ class Tank(GameObject):
         self.add_component(DustComponent(visuals.dust_frames, settings.dust, movement.max_forward_speed, rng))
         self.add_component(SpriteComponent(visuals.sprite))
         self.add_component(MuzzleFlashComponent(weapon, visuals.muzzle_flash))
-        audio = self.add_component(AudioComponent(sound_source))
+        tank_audio = self.add_component(AudioComponent(audio))
         self.add_component(
             EngineSoundComponent(settings.engine_sound, movement.max_forward_speed, movement.max_angular_velocity)
         )
-        self.add_component(WeaponSoundComponent(weapon, audio, weapon_settings.fire_sound))
+        self.add_component(WeaponSoundComponent(weapon, tank_audio, weapon_settings.fire_sound))
 
     @property
     def player_id(self) -> int:

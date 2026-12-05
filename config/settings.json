@@ -145,13 +145,33 @@
           "y": -6
         }
       },
+      "large_explosion": {
+        "sheet": "EXPLOSION",
+        "frame_duration": 0.09,
+        "size": 130,
+        "opacity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      "large_smoke": {
+        "sheet": "SMOKE_CLOUD",
+        "frame_duration": 0.3,
+        "size": 100,
+        "opacity": 0.8,
+        "offset": {
+          "x": 0,
+          "y": -12
+        }
+      },
       "target_hit": {
         "effects": [
           "SMOKE",
           "EXPLOSION",
           "BULLET_IMPACT"
         ],
-        "sound": "EXPLOSION"
+        "sound": "PLAYER_DAMAGE"
       },
       "obstacle_hit": {
         "effects": [
@@ -159,6 +179,13 @@
           "BULLET_IMPACT"
         ],
         "sound": "PROJECTILE_IMPACT"
+      },
+      "tank_destroyed": {
+        "effects": [
+          "LARGE_SMOKE",
+          "LARGE_EXPLOSION"
+        ],
+        "sound": "EXPLOSION"
       }
     },
     "players": [
@@ -317,5 +344,13 @@
         ]
       }
     ]
+  },
+  "audio": {
+    "effects_volume": 0.8,
+    "music_volume": 0.35,
+    "muted": false,
+    "mute_key": "m",
+    "channels": 16,
+    "music_fade_duration": 1
   }
 }

@@ -8,3 +8,5 @@ class EffectId(Enum):
     BULLET_IMPACT = auto()
     EXPLOSION = auto()
     SMOKE = auto()
+    LARGE_EXPLOSION = auto()
+    LARGE_SMOKE = auto()

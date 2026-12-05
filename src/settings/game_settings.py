@@ -21,6 +21,7 @@ from typing import Tuple
 
 import strings
 from resources.asset_catalog import SpriteId
+from settings.audio_settings import AudioSettings
 from settings.combat_settings import CombatEffectsSettings
 from settings.input_settings import InputSettings
 from settings.physics_settings import PhysicsSettings
@@ -125,6 +126,7 @@ class GameSettings:
     loading: LoadingSettings = field(default_factory=LoadingSettings)
     battle: BattleSettings = field(default_factory=BattleSettings)
     input: InputSettings = field(default_factory=InputSettings)
+    audio: AudioSettings = field(default_factory=AudioSettings)
 
     def __post_init__(self) -> None:
         # Every tank needs someone to drive it: each battle player must have
@@ -133,3 +135,14 @@ class GameSettings:
         missing_ids = [player.player_id for player in self.battle.players if player.player_id not in configured_ids]
         if missing_ids:
             raise ValueError(strings.INPUT_PLAYERS_MISSING.format(player_ids=missing_ids))
+        self._reject_mute_key_used_by_a_player()
+
+    def _reject_mute_key_used_by_a_player(self) -> None:
+        # Pressing a player's key must never also mute the game.
+        mute_key = self.audio.mute_key.lower()
+        for player in self.input.players:
+            for binding in player.keyboard:
+                if mute_key in (key.lower() for key in (*binding.positive, *binding.negative)):
+                    raise ValueError(
+                        strings.AUDIO_MUTE_KEY_TAKEN.format(key_name=self.audio.mute_key, player_id=player.player_id)
+                    )

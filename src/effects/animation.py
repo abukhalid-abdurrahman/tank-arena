@@ -45,6 +45,18 @@ class AnimationClip:
     def duration(self) -> float:
         return len(self.frames) * self.frame_duration
 
+    def frame_index_at(self, elapsed: float) -> int:
+        """Which frame is showing ``elapsed`` seconds into the clip (the last one once it is over).
+
+        The one place that maps time to a frame. AnimationPlayer uses it for
+        effects, DustComponent for each particle's age.
+        """
+        frame = int((elapsed + TIME_EPSILON) / self.frame_duration)
+        return min(frame, len(self.frames) - 1)
+
+    def frame_at(self, elapsed: float) -> pygame.Surface:
+        return self.frames[self.frame_index_at(elapsed)]
+
 
 class AnimationPlayer:
     """Plays a clip once: which frame to show now, and whether it has finished.
@@ -69,12 +81,11 @@ class AnimationPlayer:
 
     @property
     def frame_index(self) -> int:
-        frame = int((self._elapsed + TIME_EPSILON) / self._clip.frame_duration)
-        return min(frame, len(self._clip.frames) - 1)
+        return self._clip.frame_index_at(self._elapsed)
 
     @property
     def current_frame(self) -> pygame.Surface:
-        return self._clip.frames[self.frame_index]
+        return self._clip.frame_at(self._elapsed)
 
     def play(self) -> None:
         self._elapsed = 0.0

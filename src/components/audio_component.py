@@ -1,82 +1,65 @@
-"""Gives a GameObject the ability to play sound effects and looping sounds."""
+"""Gives a GameObject sound effects and looping sounds tied to its lifetime."""
 
-from typing import Dict, Optional, Protocol
+from typing import Dict, Tuple
 
-import pygame
-
+from audio.audio_mixer import AudioMixer, SoundLoop
 from components.component import Component
 from resources.asset_catalog import SoundId
 
-LOOP_FOREVER = -1
-
-
-class SoundSource(Protocol):
-    """Anything that hands out decoded sounds by id; ResourceManager satisfies this."""
-
-    def get_sound(self, sound_id: SoundId) -> pygame.mixer.Sound: ...
-
 
 class AudioComponent(Component):
-    """Plays catalog sounds on behalf of its owner.
-
-    Sounds come from the shared, cached ResourceManager (through the small
-    ``SoundSource`` protocol), so components never load audio files
-    themselves, and tests can pass a fake source.
+    """Plays sounds on behalf of its owner through the shared AudioMixer.
 
     One-shot sounds (``play``) fire and forget. Loops (``start_loop``) are
-    owned by this component: it remembers their mixer channels, so loops
-    can be faded with ``set_loop_volume``, are paused when the object is
-    deactivated, and are always stopped when the object is destroyed. A
-    destroyed tank can't leave its engine running.
+    owned by this component: it can change their volume, it pauses them
+    when the object is deactivated, and it always stops them when the
+    object is destroyed. A destroyed tank can't leave its engine running.
 
-    Without an audio device every call is a silent no-op.
+    Each tank has its own AudioComponent, so two engines are independent
+    loops on independent channels.
+
+    How sounds reach the speakers (channels, global volume, mute) is the
+    AudioMixer's job; this component only knows sound ids.
     """
 
-    def __init__(self, sound_source: SoundSource) -> None:
+    def __init__(self, mixer: AudioMixer) -> None:
         super().__init__()
-        self._sound_source = sound_source
-        self._loops: Dict[SoundId, pygame.mixer.Channel] = {}
+        self._mixer = mixer
+        self._loops: Dict[SoundId, SoundLoop] = {}
 
     def play(self, sound_id: SoundId) -> None:
         """Play ``sound_id`` once."""
-        if _audio_available():
-            self._sound_source.get_sound(sound_id).play()
+        self._mixer.play(sound_id)
 
     def start_loop(self, sound_id: SoundId, volume: float) -> None:
-        """Start ``sound_id`` looping on its own channel (no-op if already looping)."""
-        if not _audio_available() or sound_id in self._loops:
+        """Start ``sound_id`` looping (no-op if it already loops or no channel is free)."""
+        if sound_id in self._loops:
             return
-        channel: Optional[pygame.mixer.Channel] = self._sound_source.get_sound(sound_id).play(loops=LOOP_FOREVER)
-        if channel is None:
-            return  # all mixer channels busy: skip rather than steal one from another sound
-        channel.set_volume(volume)
-        self._loops[sound_id] = channel
+        loop = self._mixer.start_loop(sound_id, volume)
+        if loop is not None:
+            self._loops[sound_id] = loop
 
     def set_loop_volume(self, sound_id: SoundId, volume: float) -> None:
-        channel = self._loops.get(sound_id)
-        if channel is not None:
-            channel.set_volume(volume)
+        loop = self._loops.get(sound_id)
+        if loop is not None:
+            loop.set_volume(volume)
 
     def stop_loop(self, sound_id: SoundId) -> None:
-        channel = self._loops.pop(sound_id, None)
-        if channel is not None:
-            channel.stop()
+        loop = self._loops.pop(sound_id, None)
+        if loop is not None:
+            loop.stop()
 
     @property
-    def looping_sounds(self) -> tuple:
+    def looping_sounds(self) -> Tuple[SoundId, ...]:
         return tuple(self._loops)
 
     def on_active_changed(self, active: bool) -> None:
-        for channel in self._loops.values():
+        for loop in self._loops.values():
             if active:
-                channel.unpause()
+                loop.resume()
             else:
-                channel.pause()
+                loop.pause()
 
     def on_destroy(self) -> None:
         for sound_id in tuple(self._loops):
             self.stop_loop(sound_id)
-
-
-def _audio_available() -> bool:
-    return pygame.mixer.get_init() is not None

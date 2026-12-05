@@ -32,8 +32,11 @@ Implemented so far:
 - Combat: both tanks shoot with the Shoot action. Shells fly through the
   physics system, damage the enemy tank's health and never the shooter.
   Finite ammunition, fire-rate cooldown, muzzle flash, impact sparks,
-  explosion, smoke, and firing and impact sounds. What happens at zero health
-  (rounds, scoring) is not implemented yet.
+  explosion, smoke, and firing and impact sounds. A tank with no health left
+  explodes and leaves the battle. Rounds and scoring are not implemented yet.
+- Audio: central `AudioMixer` with separate effects and music volumes, mute
+  (the `M` key by default), background music declared per scene, and
+  independent engine loops per tank.
 
 ## Technology stack
 
@@ -60,6 +63,7 @@ tanks-arena/
 │   ├── game_objects/       # GameObject, GameObjectCollection, Tank, Projectile and their factories
 │   ├── components/         # transform, sprite, audio, physics, movement, combat and effect components
 │   ├── physics/            # shapes, SAT detection, response, layers, world bounds, fixed timestep, PhysicsSystem
+│   ├── audio/              # AudioMixer (sound effects, loops, music, volumes, mute), mute hotkey
 │   ├── combat/             # cooldown, muzzle pose, launch contract, impact event, damage eligibility
 │   ├── effects/            # animation clips/player, effect factory, impact effects, particles, ground decals
 │   ├── input_system/       # actions, axis math, devices, sources, PlayerInput, InputSystem
@@ -165,8 +169,8 @@ Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
 
 ### Combat effects (`battle.effects` section)
 
-`muzzle_flash`, `bullet_impact`, `explosion` and `smoke` each describe one
-animation:
+`muzzle_flash`, `bullet_impact`, `explosion`, `smoke`, `large_explosion` and
+`large_smoke` each describe one animation:
 
 | Setting | Meaning |
 |---------|---------|
@@ -176,9 +180,21 @@ animation:
 | `opacity` | 0–1 |
 | `offset` | world-space shift from the spot that triggered it (smoke rises 6 px) |
 
-`target_hit` (a hit that dealt damage) and `obstacle_hit` (anything else)
-list which effects to spawn, drawn in order (`EffectId` names), and which
-`sound` to play.
+`target_hit` (a hit that dealt damage, sound `PLAYER_DAMAGE`), `obstacle_hit`
+(anything else, sound `PROJECTILE_IMPACT`) and `tank_destroyed` (large smoke
+and explosion, sound `EXPLOSION`) are *effect bursts*. Each lists which
+effects to spawn, drawn in order (`EffectId` names), and which `sound` to play.
+
+### Audio (`audio` section)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `effects_volume` | 0.8 | 0–1, multiplies every sound effect (per-sound levels such as engine idle are relative to it) |
+| `music_volume` | 0.35 | 0–1 |
+| `muted` | false | start muted; the volumes are kept for unmuting |
+| `mute_key` | `m` | pygame key name that toggles mute in any scene; must not be a player's key |
+| `channels` | 16 | mixer channels (8–64); two tanks keep 4 engine/track loops running |
+| `music_fade_duration` | 1.0 | seconds of fade-in and fade-out when the music changes |
 
 ### Input (`input` section)
 
@@ -250,6 +266,10 @@ adding one dataclass field there; the loader validates it automatically.
 - Scene factories are registered in `main.py`. `STARTUP_SCENE` there decides
   where the loading screen leads; change it to `SceneId.MAIN_MENU` when the
   menu is ready.
+- **Music is declared per scene** (`music = MusicId.BACKGROUND`; `None` means
+  silence). The SceneManager applies it on every switch. Asking for the
+  track that is already playing changes nothing, so menu → battle keeps the
+  music going, and loading stays silent.
 
 | Scene ID | Scene      | File                          |
 |----------|------------|-------------------------------|
@@ -276,9 +296,9 @@ adding one dataclass field there; the loader validates it automatically.
 - **`SpriteComponent`** draws the shared, cached image scaled and rotated by
   the transform, centered on the position, so the sprite turns around its
   center. The transformed copy is cached until the transform changes.
-- **`AudioComponent`** plays catalog sounds through the cached ResourceManager
-  and stays silent when no audio device exists. It owns looping sounds:
-  they pause with the object and always stop when it is destroyed.
+- **`AudioComponent`** plays sounds for its owner through the shared
+  `AudioMixer`. It owns the owner's looping sounds: they pause with the
+  object and always stop when it is destroyed.
 - **`RigidBodyComponent`** (velocity, angular velocity, mass) makes an object
   dynamic. **`ColliderComponent`** (shape, offset, layer, mask, `enabled`)
   makes it solid. A collider without a rigid body is static.
@@ -392,7 +412,7 @@ PhysicsSystem.step → shell's trigger collider touches something → Projectile
    │  owner?             → ignored (the shell passes through its shooter)
    │  can_damage(...)?   → target's HealthComponent.take_damage
    │  shell stops and is destroyed
-   └─ ProjectileImpact event → ImpactEffects → explosion / sparks / smoke + sound
+   └─ ProjectileImpact event → CombatEffects → explosion / sparks / smoke + sound
 ```
 
 - **Separate responsibilities**: firing rules (`WeaponComponent`), supply
@@ -414,14 +434,61 @@ PhysicsSystem.step → shell's trigger collider touches something → Projectile
 - **Walls**: any collider on the `OBSTACLE` layer stops shells (there are no
   walls in the arena yet; the tests use a static wall fixture).
 - **Health** only counts hit points and publishes `HealthChanged` events.
-  It neither knows about projectiles nor destroys its owner. What zero
-  health means belongs to the future round logic.
-- **Effects**: `EffectFactory` prepares one `AnimationClip` per effect at
-  battle start. Impact effects are short-lived GameObjects whose
-  `AnimationComponent` destroys them when the clip ends. The muzzle flash is
-  drawn by a component on the tank, so it stays on the barrel while the tank
-  moves. Sounds use `AudioComponent`: the tank's own for firing, and a
-  scene-owned "arena speaker" for impacts, which outlive their shell.
+  It neither knows about projectiles nor destroys its owner.
+- **Destruction**: `DestructibleComponent` turns "health depleted" into
+  "destroy the owner" and publishes `Destroyed` (last position, attacker).
+  The tank leaves physics and the scene, and its engine stops. Future round
+  management can subscribe to the same event.
+- **Effects**: `CombatEffects` listens to `ProjectileImpact` and `Destroyed`
+  and plays the configured effect burst. Effects are separate short-lived
+  GameObjects, so an explosion keeps playing after the tank that caused it is
+  gone. The muzzle flash is drawn by a component on the tank, so it stays on
+  the barrel while the tank moves.
+
+## Animation system
+
+- **Frames**: `ResourceManager.get_animation_frames(sheet)` slices a sheet
+  once, using the declared atlas, and caches the frames.
+- **Data**: `AnimationClip` holds the frames (scaled once by `EffectFactory`),
+  frame duration, art direction and anchor. `frame_index_at(elapsed)` is the
+  single time-to-frame mapping in the game.
+- **Playback**: `AnimationPlayer` is pure timing driven by delta time: it plays
+  once, detects completion and restarts on `play()`. `draw_frame` is the only
+  drawing code: it rotates a frame and puts its anchor on a position.
+- **Users**:
+  - `AnimationComponent`: one-shot effect objects that destroy themselves
+    when the clip ends (impact, explosion, smoke).
+  - `MuzzleFlashComponent`: a clip drawn at the tank's current muzzle.
+  - `DustComponent`: each particle plays the smoke clip stretched over its
+    lifetime.
+- Not implemented because nothing needs them yet: looping clips and
+  switching between clips (no asset or gameplay feature uses them).
+
+## Audio system
+
+```
+ResourceManager      loads + caches sounds, resolves music paths
+      ▲
+AudioMixer           channels, effects/music volume, mute, loops, music track   (the only pygame.mixer user at runtime)
+      ▲
+AudioComponent       per-object sounds; owns its loops (pause on deactivate, stop on destroy)
+      ▲
+gameplay listeners   EngineSoundComponent (motion), WeaponSoundComponent (Shot),
+                     CombatEffects (ProjectileImpact, Destroyed), SceneManager (scene music)
+```
+
+- Gameplay code asks for sounds by `SoundId`. It never sees channels, files
+  or pygame.
+- **Channels**: a one-shot sound takes a free channel or is skipped. It never
+  cuts off a running engine. `channels` is sized for the worst case.
+- **Volumes**: every effect is played at `relative volume × effects_volume`.
+  Changing a volume or muting updates running loops and the music
+  immediately. Mute is a flag, so unmuting restores the previous levels.
+- **Without an audio device** the mixer is disabled and every call is a
+  no-op; the game runs silently.
+- Not implemented because the features do not exist yet: bonus pickup and
+  victory/defeat sounds, and an in-game volume menu (volumes come from
+  `config/settings.json`).
 
 ## Tank movement and effects
 
@@ -438,7 +505,7 @@ PhysicsSystem.step → shell's trigger collider touches something → Projectile
   Turning on the spot leaves no marks.
 - **Dust** uses a per-tank `ParticlePool` (Object Pool pattern), so no
   objects are allocated while driving. Emission scales with speed, and each
-  puff is drawn with the smoke-sheet frame that matches its age.
+  puff plays the smoke clip over its lifetime (see *Animation system*).
 - **Engine sound**: two loops (engine and tracks) whose volume follows the
   smoothed "effort" (speed or turning rate). Pygame can't change pitch at
   runtime, so effort is expressed through volume.
@@ -488,6 +555,12 @@ PhysicsSystem.step → shell's trigger collider touches something → Projectile
   weapon in their constructor, so they are subscribed from the first shot.
 - **Declared atlas instead of guessing frames.** Uneven sprite sheets cannot
   be sliced reliably by searching for transparent gaps.
+- **One audio gateway.** `AudioMixer` is the single place that applies volume
+  and mute and picks channels. A second resource system was not needed:
+  sounds still come from the ResourceManager cache.
+- **Declarative scene music.** Scenes state which track they want, and the
+  SceneManager applies it. That avoids restarting music in `update` and
+  duplicating transition logic in every scene.
 - **No object pooling for projectiles and effects (yet).** A few objects per
   second do not justify it. Creation goes through factories, so a pool can
   be added there without changing callers.

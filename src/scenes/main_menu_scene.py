@@ -8,14 +8,16 @@ from typing import Optional, Tuple
 
 import pygame
 
-from resources.asset_catalog import ImageId
+from resources.asset_catalog import ImageId, MusicId
 from resources.resource_manager import ResourceManager
 from scenes.scene import Scene
 from ui.image_scaling import stretch_to_size
 
 
 class MainMenuScene(Scene):
-    """Displays ``main_menu.png`` stretched across the screen."""
+    """Displays ``main_menu.png`` stretched across the screen, with the background music."""
+
+    music = MusicId.BACKGROUND
 
     def __init__(self, resources: ResourceManager, screen_size: Tuple[int, int]) -> None:
         self._resources = resources

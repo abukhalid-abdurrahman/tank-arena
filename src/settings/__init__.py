@@ -8,11 +8,12 @@ from settings.game_settings import (
     PlayerSettings,
     PositionSettings,
 )
+from settings.audio_settings import AudioSettings
 from settings.combat_settings import (
     AmmunitionSettings,
     CombatEffectsSettings,
     EffectSettings,
-    ImpactSettings,
+    EffectBurstSettings,
     ProjectileSettings,
     WeaponSettings,
 )
@@ -36,9 +37,10 @@ from settings.settings_loader import SettingsError, load_settings
 
 __all__ = [
     "AmmunitionSettings",
+    "AudioSettings",
     "CombatEffectsSettings",
     "EffectSettings",
-    "ImpactSettings",
+    "EffectBurstSettings",
     "ProjectileSettings",
     "WeaponSettings",
     "BattleSettings",

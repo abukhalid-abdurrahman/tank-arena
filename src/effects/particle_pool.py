@@ -16,11 +16,6 @@ class Particle:
     lifetime: float = 1.0
     alive: bool = False
 
-    @property
-    def life_fraction(self) -> float:
-        """0.0 when spawned, approaching 1.0 at the end of its life."""
-        return min(self.age / self.lifetime, 1.0)
-
 
 class ParticlePool:
     """Pre-allocates every particle once and recycles dead ones.

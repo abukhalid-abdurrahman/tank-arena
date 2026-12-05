@@ -1,6 +1,10 @@
 """Builds Tank instances from configuration (Factory pattern)."""
 
+from typing import Optional
+
+from audio.audio_mixer import AudioMixer
 from combat.launch import ProjectileLauncher
+from components.destructible_component import DestroyedListener
 from effects.effect_factory import EffectFactory
 from effects.effect_id import EffectId
 from effects.effect_images import make_track_stamp, scale_frames_to_largest
@@ -35,11 +39,15 @@ class TankFactory:
         ground: GroundDecals,
         effects: EffectFactory,
         launcher: ProjectileLauncher,
+        audio: AudioMixer,
+        on_destroyed: Optional[DestroyedListener] = None,
     ) -> None:
         self._settings = settings
         self._resources = resources
         self._ground = ground
         self._launcher = launcher
+        self._audio = audio
+        self._on_destroyed = on_destroyed
         self._muzzle_flash = effects.clip(EffectId.MUZZLE_FLASH)
         track_marks, dust = settings.track_marks, settings.dust
         self._track_stamp = make_track_stamp(
@@ -64,7 +72,8 @@ class TankFactory:
             settings=self._settings,
             visuals=visuals,
             player_input=player_input,
-            sound_source=self._resources,
+            audio=self._audio,
             ground=self._ground,
             launcher=self._launcher,
+            on_destroyed=self._on_destroyed,
         )

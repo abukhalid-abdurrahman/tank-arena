@@ -6,26 +6,30 @@ Startup order matters, and each step depends on the previous one:
    window resolution comes from them. A broken config fails here, before
    any window opens.
 2. pygame and the window are initialized; the window icon is set.
-3. The input system is built from settings. Key names are resolved now,
-   which needs an initialized pygame.
+3. The input system and the audio mixer are built from settings. Key
+   names are resolved now, which needs an initialized pygame. Without an
+   audio device the mixer is created disabled and the game runs silently.
 4. The scenes are assembled and the game loop starts in the loading scene,
    which loads assets in per-frame time slices. ``convert_alpha()`` needs an
    existing display, and keeping the loop running keeps the loading
    animation smooth.
 
 ``main.py`` builds the game; it holds no game logic. The loop only pumps
-events, hands device events to the ``InputSystem``, and forwards time and
-drawing to the ``SceneManager``. It never looks at a key or button itself.
+events, hands them to the ``InputSystem``, the mute hotkey and the
+``SceneManager``, and forwards time and drawing to the ``SceneManager``. It
+never looks at a key or button itself.
 """
 
 import logging
 import sys
 from functools import partial
-from typing import Tuple
+from typing import Protocol, Sequence, Tuple
 
 import pygame
 
 import strings
+from audio.audio_mixer import AudioMixer
+from audio.mute_hotkey import MuteHotkey
 from paths import ASSETS_DIR, SETTINGS_FILE
 from resources.asset_catalog import WINDOW_ICON
 from resources.asset_preloader import AssetPreloader, build_preload_tasks
@@ -53,14 +57,22 @@ STARTUP_SCENE = SceneId.BATTLE
 logger = logging.getLogger(__name__)
 
 
+class EventHandler(Protocol):
+    def handle_event(self, event: pygame.event.Event) -> None: ...
+
+
 def run(settings: GameSettings) -> None:
     pygame.init()
     try:
         screen = create_window(settings.display, load_window_icon(ASSETS_DIR / WINDOW_ICON))
         resources = ResourceManager(ASSETS_DIR)
         input_system = build_input_system(settings.input)
-        scene_manager = _build_scene_manager(settings, resources, input_system, screen.get_size())
-        _run_game_loop(settings, input_system, scene_manager, screen)
+        audio = AudioMixer(
+            settings.audio, resources, resources.get_music_path, enabled=pygame.mixer.get_init() is not None
+        )
+        mute_hotkey = MuteHotkey(audio, _resolve_mute_key(settings.audio.mute_key))
+        scene_manager = _build_scene_manager(settings, resources, input_system, audio, screen.get_size())
+        _run_game_loop(settings, (input_system, mute_hotkey, scene_manager), input_system, scene_manager, screen)
         resources.release_all()
     finally:
         # Always shut pygame down, even when loading fails, so the window
@@ -72,12 +84,13 @@ def _build_scene_manager(
     settings: GameSettings,
     resources: ResourceManager,
     input_system: InputSystem,
+    audio: AudioMixer,
     screen_size: Tuple[int, int],
 ) -> SceneManager:
     """Register the scene factories (Scene ID and how to build that scene) and start with loading."""
     scene_factories = {
         SceneId.MAIN_MENU: partial(MainMenuScene, resources, screen_size),
-        SceneId.BATTLE: partial(BattleScene, resources, settings.battle, input_system, screen_size),
+        SceneId.BATTLE: partial(BattleScene, resources, settings.battle, input_system, screen_size, audio),
     }
     loading_scene = LoadingScene(
         resources=resources,
@@ -87,7 +100,15 @@ def _build_scene_manager(
         target_fps=settings.display.fps,
         next_scene=STARTUP_SCENE,
     )
-    return SceneManager(scene_factories, initial_scene=loading_scene)
+    # The manager applies each scene's declared music, so scenes never start tracks themselves.
+    return SceneManager(scene_factories, initial_scene=loading_scene, music=audio)
+
+
+def _resolve_mute_key(key_name: str) -> int:
+    try:
+        return pygame.key.key_code(key_name)
+    except ValueError as error:
+        raise InputConfigurationError(strings.AUDIO_UNKNOWN_MUTE_KEY.format(key_name=key_name)) from error
 
 
 def _create_preloader(resources: ResourceManager) -> AssetPreloader:
@@ -100,7 +121,11 @@ def _create_preloader(resources: ResourceManager) -> AssetPreloader:
 
 
 def _run_game_loop(
-    settings: GameSettings, input_system: InputSystem, scene_manager: SceneManager, screen: pygame.Surface
+    settings: GameSettings,
+    event_handlers: Sequence[EventHandler],
+    input_system: InputSystem,
+    scene_manager: SceneManager,
+    screen: pygame.Surface,
 ) -> None:
     clock = pygame.time.Clock()
     delta_time = 0.0
@@ -115,8 +140,8 @@ def _run_game_loop(
             if event.type == pygame.QUIT:
                 running = False
             else:
-                input_system.handle_event(event)
-                scene_manager.handle_event(event)
+                for handler in event_handlers:
+                    handler.handle_event(event)
 
         # Input is resolved before the scene updates, so gameplay always
         # sees this frame's input.
