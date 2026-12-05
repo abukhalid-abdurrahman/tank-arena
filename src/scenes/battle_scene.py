@@ -1,16 +1,19 @@
 """Battle scene (Scene ID 1).
 
 Current state: both players' tanks stand at their configured spawn points
-on a black arena. Input, movement and combat arrive in later steps.
+on a black arena. Each tank logs its player's input events; movement and
+combat arrive in later steps.
 """
 
 from typing import Optional, Tuple
 
 import pygame
 
+from components.input_diagnostics_component import InputDiagnosticsComponent
 from game_objects.game_object_collection import GameObjectCollection
 from game_objects.tank import Tank
 from game_objects.tank_factory import create_tank
+from input_system.input_system import InputSystem
 from resources.resource_manager import ResourceManager
 from scenes.scene import Scene
 from scenes.scene_id import SceneId
@@ -26,9 +29,10 @@ class BattleScene(Scene):
     components, so no tank-specific logic appears here.
     """
 
-    def __init__(self, resources: ResourceManager, settings: BattleSettings) -> None:
+    def __init__(self, resources: ResourceManager, settings: BattleSettings, input_system: InputSystem) -> None:
         self._resources = resources
         self._settings = settings
+        self._input_system = input_system
         self._game_objects = GameObjectCollection()
 
     @property
@@ -37,7 +41,11 @@ class BattleScene(Scene):
 
     def on_enter(self) -> None:
         for player in self._settings.players:
-            self._game_objects.add(create_tank(player, self._settings.tank, self._resources))
+            tank = create_tank(player, self._settings.tank, self._resources)
+            # Temporary diagnostic consumer; the scene hands each tank the
+            # input of *its own* player, which is all the routing needed.
+            tank.add_component(InputDiagnosticsComponent(self._input_system.player(tank.player_id)))
+            self._game_objects.add(tank)
 
     def on_exit(self) -> None:
         self._game_objects.destroy_all()

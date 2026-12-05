@@ -205,3 +205,95 @@ def test_invalid_battle_settings_are_rejected(tmp_path, battle, expected_message
         load_settings(write_settings(tmp_path, {"battle": battle}))
 
     assert expected_message in str(error.value)
+
+
+def keyboard_player(player_id, **overrides):
+    entry = {
+        "player_id": player_id,
+        "device": "KEYBOARD",
+        "keyboard": [{"action": "SHOOT", "positive": ["space"]}],
+    }
+    entry.update(overrides)
+    return entry
+
+
+def test_input_section_maps_names_to_devices_actions_and_controls(tmp_path):
+    controller_player = {
+        "player_id": 2,
+        "device": "CONTROLLER",
+        "controller_slot": 0,
+        "controller": [{"action": "MOVE", "axes": ["LEFT_STICK_Y"], "positive_buttons": ["DPAD_UP"]}],
+    }
+    path = write_settings(tmp_path, {"input": {"players": [keyboard_player(1), controller_player]}})
+
+    first, second = load_settings(path).input.players
+
+    assert first.keyboard[0].positive == ("space",)
+    assert second.device.name == "CONTROLLER"
+    assert [axis.name for axis in second.controller[0].axes] == ["LEFT_STICK_Y"]
+
+
+@pytest.mark.parametrize(
+    ("input_section", "expected_message"),
+    [
+        pytest.param(
+            {"players": [keyboard_player(1, keyboard=[{"positive": ["w"]}]), keyboard_player(2)]},
+            "Missing required setting(s) in 'input.players[0].keyboard[0]': action",
+            id="binding without action",
+        ),
+        pytest.param(
+            {"players": [keyboard_player(1, keyboard=[{"action": "MOVE", "positive": []}]), keyboard_player(2)]},
+            "keyboard[0].positive' must contain at least 1 item(s)",
+            id="binding without keys",
+        ),
+        pytest.param(
+            {"players": [keyboard_player(1, keyboard=[{"action": "SHOOT", "positive": ["q"], "negative": ["e"]}]),
+                         keyboard_player(2)]},
+            "button action SHOOT cannot have negative keys",
+            id="button with negative key",
+        ),
+        pytest.param(
+            {"players": [keyboard_player(1, controller=[{"action": "MOVE"}]), keyboard_player(2)]},
+            "binding for MOVE has no axes or buttons",
+            id="empty controller binding",
+        ),
+        pytest.param(
+            {"players": [keyboard_player(1, controller=[{"action": "SHOOT", "axes": ["R2"]}]), keyboard_player(2)]},
+            "button action SHOOT can only use positive buttons",
+            id="button bound to an axis",
+        ),
+        pytest.param(
+            {"players": [keyboard_player(1, keyboard=[{"action": "SHOOT", "positive": ["q"]},
+                                                       {"action": "SHOOT", "positive": ["e"]}]),
+                         keyboard_player(2)]},
+            "duplicated: SHOOT",
+            id="action bound twice",
+        ),
+        pytest.param(
+            {"players": [keyboard_player(1, device="GAMEPAD"), keyboard_player(2)]},
+            "device' must be one of: KEYBOARD, CONTROLLER",
+            id="unknown device",
+        ),
+        pytest.param(
+            {"players": [keyboard_player(1, device="CONTROLLER", controller_slot=0),
+                         keyboard_player(2, device="CONTROLLER", controller_slot=0)]},
+            "must use different controller slots",
+            id="two players on one controller",
+        ),
+        pytest.param(
+            {"players": [keyboard_player(1)]},
+            "no input configuration for battle player(s) [2]",
+            id="battle player without input",
+        ),
+        pytest.param(
+            {"controller_response": {"dead_zone": 0.95}},
+            "dead_zone' must be <= 0.9",
+            id="dead zone too large",
+        ),
+    ],
+)
+def test_invalid_input_settings_are_rejected(tmp_path, input_section, expected_message):
+    with pytest.raises(SettingsError) as error:
+        load_settings(write_settings(tmp_path, {"input": input_section}))
+
+    assert expected_message in str(error.value)

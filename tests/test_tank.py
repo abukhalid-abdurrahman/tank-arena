@@ -7,6 +7,7 @@ from components.audio_component import AudioComponent
 from components.sprite_component import SpriteComponent
 from game_objects.tank import Tank
 from game_objects.tank_factory import create_tank
+from input_system.player_input import PlayerInput
 from resources.asset_catalog import SpriteId
 from scenes.battle_scene import BattleScene
 from settings import BattleSettings, PlayerSettings, PositionSettings, TankSettings
@@ -84,8 +85,18 @@ def test_tanks_with_the_same_sprite_share_one_image():
     assert first.get_component(SpriteComponent).image is second.get_component(SpriteComponent).image
 
 
+class FakeInputSystem:
+    """Hands out one PlayerInput per player id, like the real InputSystem."""
+
+    def __init__(self):
+        self.players = {}
+
+    def player(self, player_id):
+        return self.players.setdefault(player_id, PlayerInput(player_id))
+
+
 def entered_battle(settings=None):
-    scene = BattleScene(FakeResources(), settings or BattleSettings())
+    scene = BattleScene(FakeResources(), settings or BattleSettings(), FakeInputSystem())
     scene.on_enter()
     return scene
 

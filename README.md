@@ -19,7 +19,10 @@ Implemented so far:
 - GameObject / Component architecture: `TransformComponent`,
   `SpriteComponent`, `AudioComponent`.
 - Two configurable player tanks (Player 1 blue, Player 2 red) standing at their
-  spawn points in the Battle scene. No input or movement yet.
+  spawn points in the Battle scene.
+- Input system: keyboard and DualSense controllers, logical actions and
+  normalized axes per player, configurable device assignment and bindings.
+  Tanks log their player's input events; there is no movement yet.
 
 ## Technology stack
 
@@ -43,7 +46,8 @@ tanks-arena/
 │   ├── resources/          # asset catalog, cache, resource manager, preloader, icon loader
 │   ├── scenes/             # Scene base class, SceneId, SceneManager, one file per scene
 │   ├── game_objects/       # GameObject, GameObjectCollection, Tank, tank factory
-│   ├── components/         # Component base, transform, sprite and audio components
+│   ├── components/         # Component base, transform, sprite, audio, input diagnostics
+│   ├── input_system/       # actions, axis math, devices, sources, PlayerInput, InputSystem
 │   └── ui/                 # colors, image scaling, text rendering, dots animation
 ├── tests/                  # pytest suite
 └── tools/game_audio_generator/   # standalone tool that synthesized the game's sounds
@@ -93,6 +97,34 @@ out-of-range values stop the game with a message naming the setting.
 | `battle.players[i].initial_direction_degrees` | float | 90, 270 | 0 – 360 |
 
 Directions are in degrees, clockwise, with 0 = facing up (90 = right, 270 = left).
+
+### Input (`input` section)
+
+| Setting | Type | Default | Notes |
+|---------|------|---------|-------|
+| `input.controller_response.dead_zone` | float | 0.15 | 0 – 0.9; stick deflection below it reads as 0 |
+| `input.controller_response.sensitivity` | float | 1.0 | 0.1 – 5.0; multiplier after the dead zone |
+| `input.players[i].player_id` | int | 1, 2 | must match a `battle.players` id |
+| `input.players[i].device` | `KEYBOARD` / `CONTROLLER` | `KEYBOARD` | which bindings are used |
+| `input.players[i].controller_slot` | int | 0, 1 | 0 = first connected controller, 1 = second… |
+| `input.players[i].keyboard` | list | see below | `{action, positive: [keys], negative: [keys]}` |
+| `input.players[i].controller` | list | see below | `{action, axes, positive_buttons, negative_buttons}` |
+
+Default bindings:
+
+| Action | Player 1 keyboard | Player 2 keyboard | Controller (both) |
+|--------|-------------------|-------------------|-------------------|
+| `MOVE` (axis, +1 forward) | `w` / `s` | `up` / `down` | left stick Y, D-pad up/down |
+| `ROTATE` (axis, +1 clockwise) | `d` / `a` | `right` / `left` | left stick X, D-pad right/left |
+| `SHOOT` (button) | `space` | `return` | Cross, R1 |
+
+Key names are pygame key names (`"space"`, `"right ctrl"`, `"return"`).
+Controller names come from `src/input_system/dualsense_layout.py`. Two
+keyboard players may not share a key, and two controller players may not
+share a slot; both are reported at startup.
+
+To give Player 2 a DualSense, set `"device": "CONTROLLER"` for player 2. For
+two controllers, set both players to `CONTROLLER` with slots 0 and 1.
 
 `min_loading_duration` keeps the loading screen visible at least that long
 after start; it never delays the loading work itself.
@@ -162,6 +194,51 @@ adding one dataclass field there; the loader validates it automatically.
   destroyed ones after the update pass. That is how an object will later
   leave the battle without other systems knowing about it.
 
+## Input system
+
+```
+pygame events ─┐
+               ▼
+KeyboardDevice / ControllerRegistry(DualSenseController…)   ← physical devices (only place that knows keys/buttons)
+               ▼
+KeyboardSource / ControllerSource                           ← one player's bindings → action values
+               ▼
+PlayerInput (one per player)                                ← state + private event channel
+               ▼
+consumers: get_axis(MOVE), is_pressed(SHOOT), subscribe(listener)
+```
+
+- **Actions** (`InputAction`) are device-independent intentions: `MOVE` and
+  `ROTATE` are AXIS actions in [-1, 1], `SHOOT` is a BUTTON action.
+  "Move forward / backward" are the two directions of the `MOVE` axis (a 1D
+  axis composite), so the `W` key and a pushed-up stick both mean `MOVE = +1`.
+- **Axis rules** (`axis_math.py`, pure functions): opposing keys cancel to 0.
+  Sticks get a rescaled per-axis dead zone, then sensitivity, then a clamp.
+  When several sources feed one axis, the strongest wins.
+- **DualSense**: raw pygame indices live only in `dualsense_layout.py`. The
+  device flips vertical axes so up is +1 and maps triggers to [0, 1].
+  Controllers occupy *slots* in connection order. Unplugging frees the slot
+  (that player's input returns to neutral), and a reconnected controller
+  fills the free slot again.
+- **Polling, then events**: each frame the InputSystem polls device *state*
+  and `PlayerInput.apply` derives events by comparing with the previous
+  frame. That cannot miss a release, and two players on one keyboard simply
+  read different keys of the same snapshot.
+- **Events**: `PRESSED` / `RELEASED` for buttons. `AXIS_CHANGED` when an axis
+  moves by at least 0.01, and always when it reaches -1, 0 or +1.
+  Consumers poll `get_axis` for continuous behavior and subscribe for
+  one-shot reactions.
+- **Routing**: every player has their own `PlayerInput` and listeners. A
+  consumer subscribes only to its own player's input, so it cannot see or
+  consume another player's events.
+- **Game loop**: it passes events to `InputSystem.handle_event` (device
+  connections only) and calls `InputSystem.update()` before the scene
+  updates. It never inspects a key.
+- **Diagnostics**: `InputDiagnosticsComponent` is attached to each tank in
+  the Battle scene and logs that player's events (run the game and watch the
+  terminal). It subscribes on attach and unsubscribes on destroy, the
+  pattern future movement and weapon components will follow.
+
 ## Architectural decisions
 
 - **Settings load before the window, assets load inside the loop.** The
@@ -182,6 +259,8 @@ adding one dataclass field there; the loader validates it automatically.
 - **Composition over inheritance for entities.** Capabilities are components
   rather than subclasses, so future movement, weapon and health systems plug
   into any GameObject instead of growing a Tank class.
+- **Input state is polled, events are derived.** More predictable than
+  replaying KEYDOWN/KEYUP events, and the same code serves keyboard and sticks.
 - **One component per type, looked up by exact class.** Simple, predictable
   and O(1). Entities that need two of something will get a component that
   holds a list.

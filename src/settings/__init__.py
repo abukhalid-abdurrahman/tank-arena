@@ -9,10 +9,24 @@ from settings.game_settings import (
     PositionSettings,
     TankSettings,
 )
+from settings.input_settings import (
+    ControllerBindingSettings,
+    ControllerResponseSettings,
+    InputDeviceType,
+    InputSettings,
+    KeyBindingSettings,
+    PlayerInputSettings,
+)
 from settings.settings_loader import SettingsError, load_settings
 
 __all__ = [
     "BattleSettings",
+    "ControllerBindingSettings",
+    "ControllerResponseSettings",
+    "InputDeviceType",
+    "InputSettings",
+    "KeyBindingSettings",
+    "PlayerInputSettings",
     "DisplaySettings",
     "GameSettings",
     "LoadingSettings",

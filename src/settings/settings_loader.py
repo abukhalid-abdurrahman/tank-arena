@@ -3,6 +3,7 @@
 Validation policy:
 
 * A missing key falls back to the dataclass default (reasonable defaults).
+  A field declared without a default is required, and leaving it out is an error.
 * An unknown key is an error: it is almost always a typo, and silently
   ignoring ``"widht": 1920`` would leave the player wondering why nothing changed.
 * A wrong type or an out-of-range value is an error that names the exact setting.
@@ -12,13 +13,14 @@ so a broken config fails fast with a clear message instead of misbehaving later.
 """
 
 import json
-from dataclasses import fields, is_dataclass
+from dataclasses import MISSING, Field, fields, is_dataclass
 from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, Tuple, Type, TypeVar, get_args, get_origin, get_type_hints
 
 import strings
-from settings.game_settings import MAXIMUM_METADATA_KEY, MINIMUM_METADATA_KEY, GameSettings
+from settings.game_settings import GameSettings
+from settings.schema import MAXIMUM_METADATA_KEY, MINIMUM_METADATA_KEY
 
 SettingsSection = TypeVar("SettingsSection")
 
@@ -62,6 +64,11 @@ def _build_section(section_type: Type[SettingsSection], raw: Any, location: str)
         raise SettingsError(
             strings.SETTINGS_UNKNOWN_KEYS.format(location=_display(location), keys=", ".join(unknown_keys))
         )
+    missing_keys = [name for name, setting in schema.items() if _is_required(setting) and name not in raw]
+    if missing_keys:
+        raise SettingsError(
+            strings.SETTINGS_MISSING_KEYS.format(location=_display(location), keys=", ".join(missing_keys))
+        )
 
     # get_type_hints resolves annotations into real types, which works even if
     # the schema module later adopts ``from __future__ import annotations``.
@@ -79,6 +86,10 @@ def _build_section(section_type: Type[SettingsSection], raw: Any, location: str)
         raise SettingsError(
             strings.SETTINGS_SECTION_INVALID.format(location=_display(location), reason=error)
         ) from error
+
+
+def _is_required(setting: Field) -> bool:
+    return setting.default is MISSING and setting.default_factory is MISSING  # type: ignore[misc]
 
 
 def _build_value(expected_type: Any, bounds: Mapping[str, Any], value: Any, location: str) -> Any:

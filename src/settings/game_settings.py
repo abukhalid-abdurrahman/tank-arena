@@ -17,13 +17,12 @@ mutated by gameplay code behind other systems' backs.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Optional, Tuple
+from typing import Tuple
 
 import strings
 from resources.asset_catalog import SpriteId
-
-MINIMUM_METADATA_KEY = "minimum"
-MAXIMUM_METADATA_KEY = "maximum"
+from settings.input_settings import InputSettings
+from settings.schema import bounded
 
 # Smallest window the UI is designed to fit into.
 MIN_WINDOW_WIDTH = 640
@@ -47,14 +46,6 @@ DIRECTION_LEFT = 270.0
 # Sprite scale limits: below this a tank is invisible; above, it fills the arena.
 MIN_SPRITE_SCALE = 0.05
 MAX_SPRITE_SCALE = 4.0
-
-
-def bounded(default: Any, *, minimum: Optional[float] = None, maximum: Optional[float] = None) -> Any:
-    """Declare a numeric setting with a default value and an inclusive valid range."""
-    return field(
-        default=default,
-        metadata={MINIMUM_METADATA_KEY: minimum, MAXIMUM_METADATA_KEY: maximum},
-    )
 
 
 @dataclass(frozen=True)
@@ -140,3 +131,12 @@ class GameSettings:
     display: DisplaySettings = field(default_factory=DisplaySettings)
     loading: LoadingSettings = field(default_factory=LoadingSettings)
     battle: BattleSettings = field(default_factory=BattleSettings)
+    input: InputSettings = field(default_factory=InputSettings)
+
+    def __post_init__(self) -> None:
+        # Every tank needs someone to drive it: each battle player must have
+        # an input configuration with the same player id.
+        configured_ids = {player.player_id for player in self.input.players}
+        missing_ids = [player.player_id for player in self.battle.players if player.player_id not in configured_ids]
+        if missing_ids:
+            raise ValueError(strings.INPUT_PLAYERS_MISSING.format(player_ids=missing_ids))

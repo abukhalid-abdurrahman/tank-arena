@@ -6,13 +6,16 @@ Startup order matters, and each step depends on the previous one:
    window resolution comes from them. A broken config fails here, before
    any window opens.
 2. pygame and the window are initialized; the window icon is set.
-3. The scenes are assembled and the game loop starts in the loading scene,
+3. The input system is built from settings. Key names are resolved now,
+   which needs an initialized pygame.
+4. The scenes are assembled and the game loop starts in the loading scene,
    which loads assets in per-frame time slices. ``convert_alpha()`` needs an
    existing display, and keeping the loop running keeps the loading
    animation smooth.
 
-``main.py`` builds the game; it holds no game logic. The loop only forwards
-input, time and drawing to the ``SceneManager``.
+``main.py`` builds the game; it holds no game logic. The loop only pumps
+events, hands device events to the ``InputSystem``, and forwards time and
+drawing to the ``SceneManager``. It never looks at a key or button itself.
 """
 
 import logging
@@ -27,6 +30,8 @@ from paths import ASSETS_DIR, SETTINGS_FILE
 from resources.asset_catalog import WINDOW_ICON
 from resources.asset_preloader import AssetPreloader, build_preload_tasks
 from resources.errors import AssetLoadError
+from input_system.input_factory import InputConfigurationError, build_input_system
+from input_system.input_system import InputSystem
 from resources.icon_loader import load_window_icon
 from resources.resource_manager import ResourceManager
 from scenes.battle_scene import BattleScene
@@ -53,8 +58,9 @@ def run(settings: GameSettings) -> None:
     try:
         screen = create_window(settings.display, load_window_icon(ASSETS_DIR / WINDOW_ICON))
         resources = ResourceManager(ASSETS_DIR)
-        scene_manager = _build_scene_manager(settings, resources, screen.get_size())
-        _run_game_loop(settings, scene_manager, screen)
+        input_system = build_input_system(settings.input)
+        scene_manager = _build_scene_manager(settings, resources, input_system, screen.get_size())
+        _run_game_loop(settings, input_system, scene_manager, screen)
         resources.release_all()
     finally:
         # Always shut pygame down, even when loading fails, so the window
@@ -63,12 +69,15 @@ def run(settings: GameSettings) -> None:
 
 
 def _build_scene_manager(
-    settings: GameSettings, resources: ResourceManager, screen_size: Tuple[int, int]
+    settings: GameSettings,
+    resources: ResourceManager,
+    input_system: InputSystem,
+    screen_size: Tuple[int, int],
 ) -> SceneManager:
     """Register the scene factories (Scene ID and how to build that scene) and start with loading."""
     scene_factories = {
         SceneId.MAIN_MENU: partial(MainMenuScene, resources, screen_size),
-        SceneId.BATTLE: partial(BattleScene, resources, settings.battle),
+        SceneId.BATTLE: partial(BattleScene, resources, settings.battle, input_system),
     }
     loading_scene = LoadingScene(
         resources=resources,
@@ -90,20 +99,28 @@ def _create_preloader(resources: ResourceManager) -> AssetPreloader:
     return AssetPreloader(build_preload_tasks(resources, include_sounds=sounds_available))
 
 
-def _run_game_loop(settings: GameSettings, scene_manager: SceneManager, screen: pygame.Surface) -> None:
+def _run_game_loop(
+    settings: GameSettings, input_system: InputSystem, scene_manager: SceneManager, screen: pygame.Surface
+) -> None:
     clock = pygame.time.Clock()
     delta_time = 0.0
     running = True
 
     while running:
+        # Draining the queue every frame keeps the OS seeing the window as
+        # responsive, and keeps pygame's keyboard state current for polling.
         for event in pygame.event.get():
             # Closing the window is an application-level concern, handled
-            # the same way in every scene; everything else goes to the scene.
+            # the same way in every scene.
             if event.type == pygame.QUIT:
                 running = False
             else:
+                input_system.handle_event(event)
                 scene_manager.handle_event(event)
 
+        # Input is resolved before the scene updates, so gameplay always
+        # sees this frame's input.
+        input_system.update()
         scene_manager.update(delta_time)
         scene_manager.render(screen)
         pygame.display.flip()
@@ -117,7 +134,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO)
     try:
         run(load_settings(SETTINGS_FILE))
-    except (SettingsError, AssetLoadError) as error:
+    except (SettingsError, AssetLoadError, InputConfigurationError) as error:
         logger.error(strings.LOG_STARTUP_FAILED.format(error=error))
         return EXIT_FAILURE
     return EXIT_SUCCESS

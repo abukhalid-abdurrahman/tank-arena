@@ -16,14 +16,156 @@
       {
         "player_id": 1,
         "tank_sprite": "BLUE_TANK",
-        "spawn_position": { "x": 160, "y": 360 },
+        "spawn_position": {
+          "x": 160,
+          "y": 360
+        },
         "initial_direction_degrees": 90
       },
       {
         "player_id": 2,
         "tank_sprite": "RED_TANK",
-        "spawn_position": { "x": 1120, "y": 360 },
+        "spawn_position": {
+          "x": 1120,
+          "y": 360
+        },
         "initial_direction_degrees": 270
+      }
+    ]
+  },
+  "input": {
+    "controller_response": {
+      "dead_zone": 0.15,
+      "sensitivity": 1.0
+    },
+    "players": [
+      {
+        "player_id": 1,
+        "device": "KEYBOARD",
+        "controller_slot": 0,
+        "keyboard": [
+          {
+            "action": "MOVE",
+            "positive": [
+              "w"
+            ],
+            "negative": [
+              "s"
+            ]
+          },
+          {
+            "action": "ROTATE",
+            "positive": [
+              "d"
+            ],
+            "negative": [
+              "a"
+            ]
+          },
+          {
+            "action": "SHOOT",
+            "positive": [
+              "space"
+            ]
+          }
+        ],
+        "controller": [
+          {
+            "action": "MOVE",
+            "axes": [
+              "LEFT_STICK_Y"
+            ],
+            "positive_buttons": [
+              "DPAD_UP"
+            ],
+            "negative_buttons": [
+              "DPAD_DOWN"
+            ]
+          },
+          {
+            "action": "ROTATE",
+            "axes": [
+              "LEFT_STICK_X"
+            ],
+            "positive_buttons": [
+              "DPAD_RIGHT"
+            ],
+            "negative_buttons": [
+              "DPAD_LEFT"
+            ]
+          },
+          {
+            "action": "SHOOT",
+            "positive_buttons": [
+              "CROSS",
+              "R1"
+            ]
+          }
+        ]
+      },
+      {
+        "player_id": 2,
+        "device": "KEYBOARD",
+        "controller_slot": 1,
+        "keyboard": [
+          {
+            "action": "MOVE",
+            "positive": [
+              "up"
+            ],
+            "negative": [
+              "down"
+            ]
+          },
+          {
+            "action": "ROTATE",
+            "positive": [
+              "right"
+            ],
+            "negative": [
+              "left"
+            ]
+          },
+          {
+            "action": "SHOOT",
+            "positive": [
+              "return"
+            ]
+          }
+        ],
+        "controller": [
+          {
+            "action": "MOVE",
+            "axes": [
+              "LEFT_STICK_Y"
+            ],
+            "positive_buttons": [
+              "DPAD_UP"
+            ],
+            "negative_buttons": [
+              "DPAD_DOWN"
+            ]
+          },
+          {
+            "action": "ROTATE",
+            "axes": [
+              "LEFT_STICK_X"
+            ],
+            "positive_buttons": [
+              "DPAD_RIGHT"
+            ],
+            "negative_buttons": [
+              "DPAD_LEFT"
+            ]
+          },
+          {
+            "action": "SHOOT",
+            "positive_buttons": [
+              "CROSS",
+              "R1"
+            ]
+          }
+        ]
       }
     ]
   }
