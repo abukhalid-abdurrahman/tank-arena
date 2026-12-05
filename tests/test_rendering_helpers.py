@@ -1,10 +1,8 @@
-"""Rendering helpers and placeholder scenes; plain Surfaces need no window."""
+"""Rendering helpers; plain Surfaces need no window."""
 
 import pygame
 import pytest
 
-from scenes.battle_scene import BattleScene
-from ui.colors import BLACK, WHITE
 from ui.image_scaling import stretch_to_size
 
 SCREEN_SIZE = (1280, 720)
@@ -24,12 +22,3 @@ def test_stretch_to_size_reuses_image_that_already_fits():
 
     assert stretch_to_size(image, SCREEN_SIZE) is image
 
-
-def test_battle_scene_renders_a_black_screen():
-    surface = pygame.Surface(SCREEN_SIZE)
-    surface.fill(WHITE)
-
-    BattleScene().render(surface)
-
-    corners_and_center = [(0, 0), (1279, 719), (640, 360)]
-    assert all(surface.get_at(point)[:3] == BLACK for point in corners_and_center)

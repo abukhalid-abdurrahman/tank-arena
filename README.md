@@ -14,8 +14,12 @@ Implemented so far:
 - Centralized, cached asset loading through an asset catalog.
 - Loading screen with a time-based `Loading...` animation, per-frame time-sliced
   asset preloading and a configurable minimum display duration.
-- Scene management: Main Menu (ID 0, background only) and Battle (ID 1, black
-  screen) placeholders. After loading, the game currently starts in **Battle**.
+- Scene management: Main Menu (ID 0, background only) and Battle (ID 1).
+  `STARTUP_SCENE` in `src/main.py` chooses which one follows loading.
+- GameObject / Component architecture: `TransformComponent`,
+  `SpriteComponent`, `AudioComponent`.
+- Two configurable player tanks (Player 1 blue, Player 2 red) standing at their
+  spawn points in the Battle scene. No input or movement yet.
 
 ## Technology stack
 
@@ -38,6 +42,8 @@ tanks-arena/
 │   ├── settings/           # settings schema + validating loader
 │   ├── resources/          # asset catalog, cache, resource manager, preloader, icon loader
 │   ├── scenes/             # Scene base class, SceneId, SceneManager, one file per scene
+│   ├── game_objects/       # GameObject, GameObjectCollection, Tank, tank factory
+│   ├── components/         # Component base, transform, sprite and audio components
 │   └── ui/                 # colors, image scaling, text rendering, dots animation
 ├── tests/                  # pytest suite
 └── tools/game_audio_generator/   # standalone tool that synthesized the game's sounds
@@ -79,6 +85,14 @@ out-of-range values stop the game with a message naming the setting.
 | `display.fps`    | int  | 60      | 1 – 240     |
 | `loading.min_loading_duration` | float | 1.0 | ≥ 0.0 (seconds) |
 | `loading.dots_step_interval`   | float | 0.4 | ≥ 0.05 (seconds) |
+| `battle.tank.scale`            | float | 0.35 | 0.05 – 4.0 |
+| `battle.players`               | list  | 2 players | exactly 2 entries, unique `player_id` |
+| `battle.players[i].player_id`  | int   | 1, 2 | ≥ 1 |
+| `battle.players[i].tank_sprite` | sprite name | `BLUE_TANK`, `RED_TANK` | any `SpriteId` member name |
+| `battle.players[i].spawn_position` | `{x, y}` | (160, 360), (1120, 360) | ≥ 0, world pixels, tank center |
+| `battle.players[i].initial_direction_degrees` | float | 90, 270 | 0 – 360 |
+
+Directions are in degrees, clockwise, with 0 = facing up (90 = right, 270 = left).
 
 `min_loading_duration` keeps the loading screen visible at least that long
 after start; it never delays the loading work itself.
@@ -123,6 +137,31 @@ adding one dataclass field there; the loader validates it automatically.
 | 1        | Battle     | `src/scenes/battle_scene.py`    |
 | –        | Loading (initial scene, not a transition target) | `src/scenes/loading_scene.py` |
 
+## Game objects and components
+
+- **`GameObject`** (`src/game_objects/game_object.py`) is a container and
+  lifecycle owner. It stores at most one component per type
+  (`add_component`, `get_component`, `has_component`). It runs their hooks in
+  insertion order and has an explicit state: `ACTIVE`, `INACTIVE` or
+  `DESTROYED`.
+- **Every GameObject gets a `TransformComponent`** automatically. It holds
+  position (the object's center, `Vector2`), rotation (degrees, clockwise,
+  0 = up) and per-axis scale. Every other component reads or changes it, so
+  no component keeps its own copy of position or rotation.
+- **Component lifecycle**: `on_attach` → `update` / `render` every frame
+  while active → `on_destroy`. Every hook is optional.
+- **`SpriteComponent`** draws the shared, cached image scaled and rotated by
+  the transform, centered on the position, so the sprite turns around its
+  center. The transformed copy is cached until the transform changes.
+- **`AudioComponent`** plays catalog sounds through the cached ResourceManager
+  and stays silent when no audio device exists.
+- **`Tank`** derives from `GameObject` and only declares its composition and
+  owner (`player_id`). `create_tank` builds a tank from `PlayerSettings`, so
+  the Tank class contains no player-specific code.
+- **`GameObjectCollection`** updates and renders a scene's objects and removes
+  destroyed ones after the update pass. That is how an object will later
+  leave the battle without other systems knowing about it.
+
 ## Architectural decisions
 
 - **Settings load before the window, assets load inside the loop.** The
@@ -140,3 +179,9 @@ adding one dataclass field there; the loader validates it automatically.
   are declared in one place instead of hand-written `if` checks.
 - **Generic `AssetCache`.** Caching policy is separated from pygame loading
   details, so it is reusable for every asset type and testable without files.
+- **Composition over inheritance for entities.** Capabilities are components
+  rather than subclasses, so future movement, weapon and health systems plug
+  into any GameObject instead of growing a Tank class.
+- **One component per type, looked up by exact class.** Simple, predictable
+  and O(1). Entities that need two of something will get a component that
+  holds a list.

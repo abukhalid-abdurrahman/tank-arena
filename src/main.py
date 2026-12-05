@@ -43,7 +43,7 @@ MILLISECONDS_PER_SECOND = 1000.0
 
 # Scene shown after loading. Temporarily Battle; switch to SceneId.MAIN_MENU
 # once the main menu is implemented. The loading scene itself needs no change.
-STARTUP_SCENE = SceneId.MAIN_MENU
+STARTUP_SCENE = SceneId.BATTLE
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +65,10 @@ def run(settings: GameSettings) -> None:
 def _build_scene_manager(
     settings: GameSettings, resources: ResourceManager, screen_size: Tuple[int, int]
 ) -> SceneManager:
-    """Register the scene factories (Scene ID how to build that scene) and start with loading."""
+    """Register the scene factories (Scene ID and how to build that scene) and start with loading."""
     scene_factories = {
         SceneId.MAIN_MENU: partial(MainMenuScene, resources, screen_size),
-        SceneId.BATTLE: BattleScene,
+        SceneId.BATTLE: partial(BattleScene, resources, settings.battle),
     }
     loading_scene = LoadingScene(
         resources=resources,

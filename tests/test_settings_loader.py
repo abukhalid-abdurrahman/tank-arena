@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from paths import SETTINGS_FILE
+from resources.asset_catalog import SpriteId
 from settings import DisplaySettings, GameSettings, LoadingSettings, SettingsError, load_settings
 
 
@@ -142,3 +143,65 @@ def test_zero_minimum_duration_is_allowed(tmp_path):
     path = write_settings(tmp_path, {"loading": {"min_loading_duration": 0.0}})
 
     assert load_settings(path).loading.min_loading_duration == 0.0
+
+
+def player_entry(player_id, sprite="BLUE_TANK"):
+    return {
+        "player_id": player_id,
+        "tank_sprite": sprite,
+        "spawn_position": {"x": 100, "y": 200},
+        "initial_direction_degrees": 90,
+    }
+
+
+def test_project_settings_configure_blue_and_red_players():
+    players = load_settings(SETTINGS_FILE).battle.players
+
+    assert [(player.player_id, player.tank_sprite) for player in players] == [
+        (1, SpriteId.BLUE_TANK),
+        (2, SpriteId.RED_TANK),
+    ]
+
+
+def test_player_list_is_loaded_with_sprite_names_mapped_to_enum(tmp_path):
+    path = write_settings(tmp_path, {"battle": {"players": [player_entry(1), player_entry(2, "RED_TANK")]}})
+
+    first, second = load_settings(path).battle.players
+
+    assert (first.tank_sprite, second.tank_sprite) == (SpriteId.BLUE_TANK, SpriteId.RED_TANK)
+    assert (second.spawn_position.x, second.spawn_position.y) == (100.0, 200.0)
+
+
+@pytest.mark.parametrize(
+    ("battle", "expected_message"),
+    [
+        pytest.param(
+            {"players": [player_entry(1), player_entry(2, "PURPLE_TANK")]},
+            "battle.players[1].tank_sprite' must be one of",
+            id="unknown sprite name",
+        ),
+        pytest.param({"players": [player_entry(1)]}, "must contain at least 2 item(s), got 1", id="one player"),
+        pytest.param(
+            {"players": [player_entry(1), player_entry(2), player_entry(3)]},
+            "must contain at most 2 item(s), got 3",
+            id="three players",
+        ),
+        pytest.param({"players": {"one": 1}}, "battle.players' must be of type list", id="players not a list"),
+        pytest.param(
+            {"players": [player_entry(1), player_entry(1)]},
+            "player ids must be unique",
+            id="duplicate player ids",
+        ),
+        pytest.param(
+            {"players": [player_entry(1), {**player_entry(2), "initial_direction_degrees": 400}]},
+            "battle.players[1].initial_direction_degrees' must be <= 360",
+            id="direction above full turn",
+        ),
+        pytest.param({"tank": {"scale": 0}}, "battle.tank.scale' must be >= 0.05", id="zero tank scale"),
+    ],
+)
+def test_invalid_battle_settings_are_rejected(tmp_path, battle, expected_message):
+    with pytest.raises(SettingsError) as error:
+        load_settings(write_settings(tmp_path, {"battle": battle}))
+
+    assert expected_message in str(error.value)

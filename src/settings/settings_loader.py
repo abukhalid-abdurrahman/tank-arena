@@ -12,9 +12,10 @@ so a broken config fails fast with a clear message instead of misbehaving later.
 """
 
 import json
-from dataclasses import Field, fields, is_dataclass
+from dataclasses import fields, is_dataclass
+from enum import Enum
 from pathlib import Path
-from typing import Any, Mapping, Type, TypeVar, get_type_hints
+from typing import Any, Mapping, Tuple, Type, TypeVar, get_args, get_origin, get_type_hints
 
 import strings
 from settings.game_settings import MAXIMUM_METADATA_KEY, MINIMUM_METADATA_KEY, GameSettings
@@ -22,6 +23,8 @@ from settings.game_settings import MAXIMUM_METADATA_KEY, MINIMUM_METADATA_KEY, G
 SettingsSection = TypeVar("SettingsSection")
 
 LOCATION_SEPARATOR = "."
+
+NO_BOUNDS: Mapping[str, Any] = {}
 
 
 class SettingsError(Exception):
@@ -64,21 +67,55 @@ def _build_section(section_type: Type[SettingsSection], raw: Any, location: str)
     # the schema module later adopts ``from __future__ import annotations``.
     type_hints = get_type_hints(section_type)
     provided_values = {
-        name: _build_value(type_hints[name], schema[name], value, _join(location, name))
+        name: _build_value(type_hints[name], schema[name].metadata, value, _join(location, name))
         for name, value in raw.items()
     }
     # Keys absent from the file are simply not passed, so the dataclass
     # applies its own defaults: the schema stays the single source of truth.
-    return section_type(**provided_values)
+    try:
+        return section_type(**provided_values)
+    except ValueError as error:
+        # Rules spanning several fields live in the dataclass's __post_init__.
+        raise SettingsError(
+            strings.SETTINGS_SECTION_INVALID.format(location=_display(location), reason=error)
+        ) from error
 
 
-def _build_value(expected_type: type, setting: Field, value: Any, location: str) -> Any:
+def _build_value(expected_type: Any, bounds: Mapping[str, Any], value: Any, location: str) -> Any:
     if is_dataclass(expected_type):
-        return _build_section(expected_type, value, location)
-
-    validated = _validate_type(expected_type, value, location)
-    _validate_bounds(setting, validated, location)
+        validated = _build_section(expected_type, value, location)
+    elif get_origin(expected_type) is tuple:
+        validated = _build_tuple(expected_type, value, location)
+    elif isinstance(expected_type, type) and issubclass(expected_type, Enum):
+        validated = _build_enum(expected_type, value, location)
+    else:
+        validated = _validate_type(expected_type, value, location)
+    _validate_bounds(bounds, validated, location)
     return validated
+
+
+def _build_tuple(expected_type: Any, value: Any, location: str) -> Tuple[Any, ...]:
+    """Build a ``Tuple[ItemType, ...]`` setting from a JSON array, validating every item."""
+    if not isinstance(value, list):
+        raise SettingsError(
+            strings.SETTINGS_WRONG_TYPE.format(location=location, expected="list", actual=type(value).__name__)
+        )
+    item_type = get_args(expected_type)[0]
+    # Each item is validated by type only; the setting's own bounds apply to the item count.
+    return tuple(
+        _build_value(item_type, NO_BOUNDS, item, f"{location}[{index}]") for index, item in enumerate(value)
+    )
+
+
+def _build_enum(enum_type: Type[Enum], value: Any, location: str) -> Enum:
+    """Map a JSON string to an enum member by its name, e.g. "BLUE_TANK" -> SpriteId.BLUE_TANK."""
+    if isinstance(value, str) and value in enum_type.__members__:
+        return enum_type[value]
+    raise SettingsError(
+        strings.SETTINGS_UNKNOWN_NAME.format(
+            location=location, allowed=", ".join(enum_type.__members__), value=value
+        )
+    )
 
 
 def _validate_type(expected_type: type, value: Any, location: str) -> Any:
@@ -96,14 +133,22 @@ def _validate_type(expected_type: type, value: Any, location: str) -> Any:
     return float(value) if is_int_for_float else value
 
 
-def _validate_bounds(setting: Field, value: Any, location: str) -> None:
-    minimum = setting.metadata.get(MINIMUM_METADATA_KEY)
-    maximum = setting.metadata.get(MAXIMUM_METADATA_KEY)
+def _validate_bounds(bounds: Mapping[str, Any], value: Any, location: str) -> None:
+    minimum = bounds.get(MINIMUM_METADATA_KEY)
+    maximum = bounds.get(MAXIMUM_METADATA_KEY)
+    if minimum is None and maximum is None:
+        return
 
-    if minimum is not None and value < minimum:
-        raise SettingsError(strings.SETTINGS_BELOW_MINIMUM.format(location=location, minimum=minimum, value=value))
-    if maximum is not None and value > maximum:
-        raise SettingsError(strings.SETTINGS_ABOVE_MAXIMUM.format(location=location, maximum=maximum, value=value))
+    # For a tuple the bounds limit how many items it holds; for a number, its value.
+    is_sequence = isinstance(value, tuple)
+    measured = len(value) if is_sequence else value
+    below_template = strings.SETTINGS_FEWER_ITEMS if is_sequence else strings.SETTINGS_BELOW_MINIMUM
+    above_template = strings.SETTINGS_MORE_ITEMS if is_sequence else strings.SETTINGS_ABOVE_MAXIMUM
+
+    if minimum is not None and measured < minimum:
+        raise SettingsError(below_template.format(location=location, minimum=minimum, value=measured))
+    if maximum is not None and measured > maximum:
+        raise SettingsError(above_template.format(location=location, maximum=maximum, value=measured))
 
 
 def _join(parent: str, key: str) -> str:

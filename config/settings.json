@@ -5,7 +5,26 @@
     "fps": 60
   },
   "loading": {
-    "min_loading_duration": 5.0,
+    "min_loading_duration": 1.0,
     "dots_step_interval": 0.4
+  },
+  "battle": {
+    "tank": {
+      "scale": 0.35
+    },
+    "players": [
+      {
+        "player_id": 1,
+        "tank_sprite": "BLUE_TANK",
+        "spawn_position": { "x": 160, "y": 360 },
+        "initial_direction_degrees": 90
+      },
+      {
+        "player_id": 2,
+        "tank_sprite": "RED_TANK",
+        "spawn_position": { "x": 1120, "y": 360 },
+        "initial_direction_degrees": 270
+      }
+    ]
   }
 }
