@@ -15,6 +15,7 @@ from components.collider_component import ColliderComponent
 from components.destructible_component import DestroyedListener, DestructibleComponent
 from components.dust_component import DustComponent
 from components.engine_sound_component import EngineSoundComponent
+from components.health_bar_component import HealthBarComponent
 from components.health_component import HealthComponent
 from components.muzzle_flash_component import MuzzleFlashComponent
 from components.rigid_body_component import RigidBodyComponent
@@ -64,14 +65,15 @@ class Tank(GameObject):
     DustComponent               dust puffs behind the tracks
     SpriteComponent             draws the hull
     MuzzleFlashComponent        flash at the barrel after each shot
+    HealthBarComponent          remaining health, drawn above the tank
     AudioComponent              owns sound playback and loop lifetime
     EngineSoundComponent        engine/track loudness from motion
     WeaponSoundComponent        firing sound after each shot
     ==========================  ===============================================
 
     Order matters only for drawing: dust is added before the sprite, so
-    the tank is drawn on top of its own dust, and the muzzle flash after
-    it, so the flash is drawn over the barrel.
+    the tank is drawn on top of its own dust, and the muzzle flash and
+    health bar after it, so they are drawn over the hull.
 
     Nothing here refers to a specific player. Player 1 and Player 2
     differ only in the values passed in, which come from configuration.
@@ -117,6 +119,7 @@ class Tank(GameObject):
         self.add_component(DustComponent(visuals.dust_frames, settings.dust, movement.max_forward_speed, rng))
         self.add_component(SpriteComponent(visuals.sprite))
         self.add_component(MuzzleFlashComponent(weapon, visuals.muzzle_flash))
+        self.add_component(HealthBarComponent(health, settings.health_bar))
         tank_audio = self.add_component(AudioComponent(audio))
         self.add_component(
             EngineSoundComponent(settings.engine_sound, movement.max_forward_speed, movement.max_angular_velocity)
@@ -126,3 +129,12 @@ class Tank(GameObject):
     @property
     def player_id(self) -> int:
         return self._player_id
+
+    def lock_controls(self) -> None:
+        """Stop obeying the player: no more driving or shooting (e.g. once the round is decided).
+
+        The tank stays in the battle, visible and solid. Without throttle it
+        coasts to a stop, so its engine sound winds down naturally.
+        """
+        self.get_component(TankMovementComponent).enabled = False
+        self.get_component(WeaponComponent).enabled = False

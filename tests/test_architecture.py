@@ -132,3 +132,14 @@ def test_only_the_audio_mixer_and_the_resource_loader_touch_pygames_mixer():
 def test_gameplay_objects_do_not_depend_on_audio_or_effect_details(module):
     forbidden = ("audio.mute_hotkey", "effects.combat_effects", "pygame.mixer")
     assert forbidden_imports(Path(module), forbidden) == []
+
+
+@pytest.mark.parametrize("module", modules_in("rounds"), ids=str)
+def test_round_rules_know_only_player_ids_not_tanks_physics_or_drawing(module):
+    forbidden = ("pygame", "game_objects", "components", "physics", "scenes", "ui", "audio", "effects")
+    assert forbidden_imports(module, forbidden) == []
+
+
+def test_health_knows_nothing_about_its_bar_or_rounds():
+    forbidden = ("components.health_bar_component", "rounds", "ui")
+    assert forbidden_imports(Path("components/health_component.py"), forbidden) == []

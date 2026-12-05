@@ -32,8 +32,14 @@ Implemented so far:
 - Combat: both tanks shoot with the Shoot action. Shells fly through the
   physics system, damage the enemy tank's health and never the shooter.
   Finite ammunition, fire-rate cooldown, muzzle flash, impact sparks,
-  explosion, smoke, and firing and impact sounds. A tank with no health left
-  explodes and leaves the battle. Rounds and scoring are not implemented yet.
+  explosion, smoke, and firing and impact sounds. A health bar above each
+  tank shows its remaining health. A tank with no health left explodes and
+  leaves the battle.
+- Rounds: the last tank standing wins (both destroyed in the same frame is a
+  draw). Controls lock, the explosion plays out, the result (`PLAYER 1 WINS`,
+  `PLAYER 2 WINS` or `DRAW`) is shown with a countdown and a victory or draw
+  jingle, and the next round starts automatically from a clean state. There
+  is no match score or best-of-N.
 - Audio: central `AudioMixer` with separate effects and music volumes, mute
   (the `M` key by default), background music declared per scene, and
   independent engine loops per tank.
@@ -65,9 +71,10 @@ tanks-arena/
 │   ├── physics/            # shapes, SAT detection, response, layers, world bounds, fixed timestep, PhysicsSystem
 │   ├── audio/              # AudioMixer (sound effects, loops, music, volumes, mute), mute hotkey
 │   ├── combat/             # cooldown, muzzle pose, launch contract, impact event, damage eligibility
-│   ├── effects/            # animation clips/player, effect factory, impact effects, particles, ground decals
+│   ├── rounds/             # RoundReferee (who won), RoundLifecycle (round phases and timing)
+│   ├── effects/            # animation clips/player, effect factory, combat effects, particles, ground decals
 │   ├── input_system/       # actions, axis math, devices, sources, PlayerInput, InputSystem
-│   └── ui/                 # colors, image scaling, text rendering, dots animation
+│   └── ui/                 # colors, image scaling, text rendering, dots animation, round result banner
 ├── tests/                  # pytest suite
 └── tools/game_audio_generator/   # standalone tool that synthesized the game's sounds
 ```
@@ -136,7 +143,10 @@ Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
 | `collider.width` / `.height` | 56 / 66 | hull size in world pixels (independent of the sprite) |
 | `collider.offset` | `{x: 0, y: 2}` | hull center relative to the tank center, in tank-local axes |
 | `collider.layer` / `.mask` | `TANK` / `[TANK, OBSTACLE, BOUNDARY, PROJECTILE]` | what the tank is, what it collides with (`CollisionLayer` names) |
-| `max_health` | 100 | hit points |
+| `max_health` | 100 | hit points; every round starts at full health |
+| `health_bar.width` / `height` / `border` | 56 / 7 / 1 | bar size in screen pixels (not scaled with the tank) |
+| `health_bar.offset` | 48 | px from the tank center straight up the screen to the bar center |
+| `health_bar.low_health_fraction` | 0.3 | at or below this share of health the bar turns red |
 | `movement.forward_acceleration` / `reverse_acceleration` | 240 / 170 | how quickly speed builds up |
 | `movement.max_forward_speed` / `max_reverse_speed` | 190 / 110 | top speeds |
 | `movement.brake_deceleration` | 520 | slowing down when input opposes motion |
@@ -184,6 +194,14 @@ Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
 (anything else, sound `PROJECTILE_IMPACT`) and `tank_destroyed` (large smoke
 and explosion, sound `EXPLOSION`) are *effect bursts*. Each lists which
 effects to spawn, drawn in order (`EffectId` names), and which `sound` to play.
+
+### Rounds (`battle.rounds` section)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `ending_duration` | 1.5 | seconds from the deciding hit until the result appears (explosion plays out, survivor rolls to a stop) |
+| `result_duration` | 3.0 | seconds the result is shown before the next round starts |
+| `victory_sound` / `draw_sound` | `VICTORY` / `DEFEAT` | `SoundId` played when the result appears |
 
 ### Audio (`audio` section)
 
@@ -436,9 +454,14 @@ PhysicsSystem.step → shell's trigger collider touches something → Projectile
 - **Health** only counts hit points and publishes `HealthChanged` events.
   It neither knows about projectiles nor destroys its owner.
 - **Destruction**: `DestructibleComponent` turns "health depleted" into
-  "destroy the owner" and publishes `Destroyed` (last position, attacker).
-  The tank leaves physics and the scene, and its engine stops. Future round
-  management can subscribe to the same event.
+  "destroy the owner" and publishes `Destroyed` (last position, attacker),
+  exactly once. The tank leaves physics and the scene, its engine stops and
+  its health bar disappears with it. The Battle scene forwards `Destroyed`
+  to `CombatEffects` (explosion) and to the round (elimination).
+- **Health bar**: `HealthBarComponent` reads the sibling `HealthComponent`
+  each time it draws. Its geometry is a pure function
+  (`health_bar_layout`): centered above the tank, offset straight up the
+  screen, so it never turns with the tank. Health has no drawing code.
 - **Effects**: `CombatEffects` listens to `ProjectileImpact` and `Destroyed`
   and plays the configured effect burst. Effects are separate short-lived
   GameObjects, so an explosion keeps playing after the tank that caused it is
@@ -510,6 +533,33 @@ gameplay listeners   EngineSoundComponent (motion), WeaponSoundComponent (Shot),
   smoothed "effort" (speed or turning rate). Pygame can't change pitch at
   runtime, so effort is expressed through volume.
 
+## Rounds
+
+```
+FIGHTING ──(referee: one or no player left, judged once per frame)──▶ ENDING
+ENDING   ──(ending_duration)──▶ RESULT ──(result_duration)──▶ FINISHED → next round
+```
+
+- **`RoundReferee`** knows only player ids. `eliminate(player_id)` records
+  a knock-out; `resolve()` declares the outcome (winner or draw) exactly
+  once. Eliminations are collected during the frame's physics steps and
+  judged after them, so two tanks destroyed in the same frame are a draw.
+- **`RoundLifecycle`** is a small state machine (`RoundPhase` enum, timed
+  phases declared in a table). `update` returns the phase just entered; it
+  never touches tanks, sound or the screen.
+- **`BattleScene`** reacts to phases through a table: ENDING locks every
+  tank's controls (`Tank.lock_controls`: no steering or shooting; the tank
+  coasts to a stop) and removes shells still in flight, so nobody can be hurt
+  any more. RESULT shows `RoundResultBanner` (`round_result.png`, text in
+  Press Start 2P, a countdown) and plays the victory or draw sound. FINISHED
+  returns `SceneId.BATTLE`.
+- **Restart = a fresh Battle scene.** The SceneManager already builds every
+  scene from its factory, and `on_exit` destroys the old round's objects:
+  shells, effects, engine loops and subscriptions go with them. Health,
+  ammunition, cooldowns, positions and track marks all start from
+  configuration again, and no list of fields to reset can go stale. The
+  music keeps playing because both scenes declare the same track.
+
 ## Architectural decisions
 
 - **Settings load before the window, assets load inside the loop.** The
@@ -561,6 +611,17 @@ gameplay listeners   EngineSoundComponent (motion), WeaponSoundComponent (Shot),
 - **Declarative scene music.** Scenes state which track they want, and the
   SceneManager applies it. That avoids restarting music in `update` and
   duplicating transition logic in every scene.
+- **Round rules apart from health and physics.** Health reports, destruction
+  destroys, the referee decides, the scene reacts. None of them restarts
+  anything by itself, and the rules are tested with plain player ids.
+- **Restart by rebuilding the scene, not by resetting fields.** Re-entering
+  Battle costs a few milliseconds of setup (shared effect images are rebuilt)
+  but guarantees a clean round. Resetting each system by hand would be
+  faster, but every new feature would add one more thing to remember to
+  reset.
+- **The health bar polls instead of subscribing.** It is drawn every frame
+  anyway, and reading two numbers needs no subscription to keep in sync or
+  release.
 - **No object pooling for projectiles and effects (yet).** A few objects per
   second do not justify it. Creation goes through factories, so a pool can
   be added there without changing callers.

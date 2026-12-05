@@ -1,4 +1,6 @@
-"""Fake physical devices for input tests: no pygame window or controller required."""
+"""Fake devices and input system for tests: no pygame window or controller required."""
+
+from input_system.player_input import PlayerInput
 
 # Arbitrary fake key codes; tests resolve key names through KEY_CODES.
 KEY_CODES = {name: code for code, name in enumerate(
@@ -84,3 +86,13 @@ class FakeJoystickPort:
 
     def open(self, device_index):
         return self.devices[device_index]
+
+
+class FakeInputSystem:
+    """Hands out one PlayerInput per player id, like the real InputSystem."""
+
+    def __init__(self):
+        self.players = {}
+
+    def player(self, player_id):
+        return self.players.setdefault(player_id, PlayerInput(player_id))

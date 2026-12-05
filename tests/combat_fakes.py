@@ -46,6 +46,11 @@ class FakeResources:
     def get_animation_frames(self, sheet_id):
         return fake_frames(sheet_id)
 
+    def get_font(self, font_id, size):
+        # pygame's built-in default font: no font file needed in tests.
+        pygame.font.init()
+        return pygame.font.Font(None, size)
+
     def get_sound(self, sound_id):
         raise AssertionError("no sound is played without a mixer")
 

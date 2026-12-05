@@ -32,8 +32,8 @@ class HealthComponent(Component):
 
     It knows nothing about projectiles: anything (a shell, a mine, lava)
     damages an object by calling ``take_damage``. Other components react
-    by subscribing (Observer pattern), e.g. a future health bar, a hit
-    sound or round management detecting that a tank was destroyed. Health
+    by subscribing (Observer pattern), e.g. DestructibleComponent
+    destroying a tank whose health ran out. Health
     itself does not destroy its owner. What "zero health" means is a game
     rule decided elsewhere.
     """
@@ -53,6 +53,11 @@ class HealthComponent(Component):
     @property
     def maximum(self) -> float:
         return self._maximum
+
+    @property
+    def fraction(self) -> float:
+        """Current health as a share of the maximum, from 0.0 (depleted) to 1.0 (full)."""
+        return self._current / self._maximum
 
     @property
     def is_depleted(self) -> bool:

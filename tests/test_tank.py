@@ -7,6 +7,7 @@ import pytest
 
 from audio_fakes import make_mixer
 from combat_fakes import FakeResources, RecordingLauncher, fake_frames
+from input_fakes import FakeInputSystem
 from components.ammunition_component import AmmunitionComponent
 from components.animation_component import AnimationComponent
 from components.audio_component import AudioComponent
@@ -14,6 +15,7 @@ from components.collider_component import ColliderComponent
 from components.destructible_component import DestructibleComponent
 from components.dust_component import DustComponent
 from components.engine_sound_component import EngineSoundComponent
+from components.health_bar_component import HealthBarComponent
 from components.health_component import HealthComponent
 from components.rigid_body_component import RigidBodyComponent
 from components.sprite_component import SpriteComponent
@@ -77,6 +79,7 @@ def test_tank_is_composed_of_physics_movement_combat_effects_and_presentation():
         AmmunitionComponent,
         WeaponComponent,
         MuzzleFlashComponent,
+        HealthBarComponent,
         WeaponSoundComponent,
     ):
         assert tank.has_component(component_type), component_type.__name__
@@ -107,16 +110,6 @@ def test_tanks_with_the_same_sprite_share_one_image():
     second = factory.create(player(2, SpriteId.BLUE_TANK, 50, 50, 0), PlayerInput(2))
 
     assert first.get_component(SpriteComponent).image is second.get_component(SpriteComponent).image
-
-
-class FakeInputSystem:
-    """Hands out one PlayerInput per player id, like the real InputSystem."""
-
-    def __init__(self):
-        self.players = {}
-
-    def player(self, player_id):
-        return self.players.setdefault(player_id, PlayerInput(player_id))
 
 
 def entered_battle(input_system=None, settings=None):
@@ -267,3 +260,16 @@ def test_a_tank_without_health_explodes_and_leaves_the_battle_but_its_explosion_
     for _ in range(300):
         scene.update(1 / 60)
     assert list(scene.game_objects) == [player_one]
+
+
+def test_locked_tank_ignores_its_player():
+    launcher = RecordingLauncher()
+    player_input = PlayerInput(1)
+    tank = make_factory(launcher=launcher).create(player(1, SpriteId.BLUE_TANK, 100, 100, 90), player_input)
+    player_input.apply({InputAction.SHOOT: 1.0, InputAction.MOVE: 1.0})
+
+    tank.lock_controls()
+    tank.fixed_update(1 / 120)
+
+    assert launcher.requests == []
+    assert tank.get_component(RigidBodyComponent).velocity.length() == 0

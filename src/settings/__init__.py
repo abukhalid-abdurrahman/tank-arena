@@ -26,9 +26,11 @@ from settings.input_settings import (
     PlayerInputSettings,
 )
 from settings.physics_settings import ColliderSettings, OffsetSettings, PhysicsSettings
+from settings.round_settings import RoundSettings
 from settings.tank_settings import (
     DustSettings,
     EngineSoundSettings,
+    HealthBarSettings,
     TankMovementSettings,
     TankSettings,
     TrackMarkSettings,
@@ -48,6 +50,7 @@ __all__ = [
     "ControllerBindingSettings",
     "DustSettings",
     "EngineSoundSettings",
+    "HealthBarSettings",
     "OffsetSettings",
     "PhysicsSettings",
     "TankMovementSettings",
@@ -62,6 +65,7 @@ __all__ = [
     "LoadingSettings",
     "PlayerSettings",
     "PositionSettings",
+    "RoundSettings",
     "SettingsError",
     "TankSettings",
     "load_settings",

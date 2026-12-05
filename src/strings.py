@@ -72,3 +72,9 @@ ANIMATION_WITHOUT_FRAMES = "An animation needs at least one frame."
 # --- Audio -------------------------------------------------------------------
 AUDIO_MUTE_KEY_TAKEN = "mute key {key_name!r} is also bound to player {player_id}"
 AUDIO_UNKNOWN_MUTE_KEY = "Unknown mute key name {key_name!r}"
+
+# --- Rounds ------------------------------------------------------------------
+ROUND_PLAYER_WINS = "PLAYER {player_id} WINS"
+ROUND_DRAW = "DRAW"
+ROUND_NEXT_IN = "NEXT ROUND IN {seconds}"
+ROUND_UNKNOWN_PLAYER = "Player {player_id} is not taking part in this round."

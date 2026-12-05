@@ -6,3 +6,9 @@ Color = Tuple[int, int, int]
 
 BLACK: Color = (0, 0, 0)
 WHITE: Color = (255, 255, 255)
+
+# Health bar: a dark track, a green fill that turns red when health runs low.
+HEALTH_BAR_BACKGROUND: Color = (24, 24, 32)
+HEALTH_BAR_BORDER: Color = (0, 0, 0)
+HEALTH_BAR_FILL: Color = (72, 200, 72)
+HEALTH_BAR_LOW_FILL: Color = (220, 56, 48)

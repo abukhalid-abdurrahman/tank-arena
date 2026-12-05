@@ -42,6 +42,10 @@ class TankMovementComponent(Component):
     the tank, the driver sees it and does not keep a "phantom" speed. Any
     sideways velocity (e.g. from being shoved) is dropped, because tracks
     roll forward and backward, not sideways.
+
+    ``enabled = False`` takes the driver's hands off the controls: input is
+    ignored and the tank coasts to a stop under the normal inertia rules,
+    instead of freezing in place (used when a round is over).
     """
 
     def __init__(self, player_input: PlayerInput, settings: TankMovementSettings) -> None:
@@ -49,6 +53,7 @@ class TankMovementComponent(Component):
         self._player_input = player_input
         self._settings = settings
         self._body: Optional[RigidBodyComponent] = None
+        self.enabled = True
 
     @property
     def forward_speed(self) -> float:
@@ -57,8 +62,8 @@ class TankMovementComponent(Component):
 
     def fixed_update(self, step: float) -> None:
         body = self._require_body()
-        move_input = self._player_input.get_axis(InputAction.MOVE)
-        rotate_input = self._player_input.get_axis(InputAction.ROTATE)
+        move_input = self._player_input.get_axis(InputAction.MOVE) if self.enabled else 0.0
+        rotate_input = self._player_input.get_axis(InputAction.ROTATE) if self.enabled else 0.0
 
         speed = self._next_speed(self.forward_speed, move_input, step)
         body.velocity = self.game_object.transform.forward * speed

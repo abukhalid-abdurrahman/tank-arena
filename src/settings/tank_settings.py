@@ -1,4 +1,4 @@
-"""Tank configuration: movement feel, physical body, health, weapon and movement effects.
+"""Tank configuration: movement feel, physical body, health and its bar, weapon and movement effects.
 
 Units: distances in world pixels, time in seconds, angles in degrees.
 """
@@ -87,6 +87,20 @@ class EngineSoundSettings:
 
 
 @dataclass(frozen=True)
+class HealthBarSettings:
+    """The health indicator drawn above each tank (screen pixels, not scaled with the tank)."""
+
+    width: float = bounded(56.0, minimum=MIN_RATE)
+    height: float = bounded(7.0, minimum=MIN_RATE)
+    # Distance from the tank's center up to the bar's center. Measured straight
+    # up the screen, so the bar stays above the tank whichever way it faces.
+    offset: float = bounded(48.0, minimum=0.0)
+    border: int = bounded(1, minimum=0)
+    # At or below this share of maximum health the bar turns to its warning color.
+    low_health_fraction: float = bounded(0.3, minimum=0.0, maximum=1.0)
+
+
+@dataclass(frozen=True)
 class TankSettings:
     """Parameters shared by every tank, whoever controls it."""
 
@@ -104,6 +118,7 @@ class TankSettings:
         )
     )
     max_health: float = bounded(100.0, minimum=MIN_HEALTH)
+    health_bar: HealthBarSettings = field(default_factory=HealthBarSettings)
     weapon: WeaponSettings = field(default_factory=WeaponSettings)
     movement: TankMovementSettings = field(default_factory=TankMovementSettings)
     track_marks: TrackMarkSettings = field(default_factory=TrackMarkSettings)

@@ -96,3 +96,38 @@ def test_ammunition_is_consumed_one_round_at_a_time():
 def test_invalid_ammunition_is_rejected(maximum, initial):
     with pytest.raises(ValueError, match="Ammunition needs"):
         AmmunitionComponent(maximum, initial)
+
+
+@pytest.mark.parametrize(
+    ("damage", "expected_fraction"),
+    [(0, 1.0), (25, 0.75), (100, 0.0), (150, 0.0)],
+    ids=["full", "three quarters", "empty", "overkill"],
+)
+def test_fraction_is_the_share_of_maximum_health_left(damage, expected_fraction):
+    health = attached_health()
+
+    health.take_damage(damage)
+
+    assert health.fraction == expected_fraction
+
+
+def test_zero_damage_is_silent_and_never_depletes():
+    health = attached_health()
+    changes = []
+    health.subscribe(changes.append)
+
+    health.take_damage(0)
+
+    assert changes == [] and not health.is_depleted
+
+
+def test_depletion_is_reported_exactly_once():
+    health = attached_health()
+    depleted = []
+    health.subscribe(lambda change: depleted.append(change) if change.is_depleted else None)
+
+    health.take_damage(100)
+    lost_afterwards = health.take_damage(50)
+
+    assert len(depleted) == 1
+    assert (lost_afterwards, health.current) == (0, 0)

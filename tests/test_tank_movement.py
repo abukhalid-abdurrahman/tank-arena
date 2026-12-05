@@ -202,3 +202,23 @@ def test_speed_lost_in_a_collision_is_not_remembered():
 
     assert driver.speed == pytest.approx(SETTINGS.forward_acceleration * STEP)
 
+
+
+def test_disabled_driver_ignores_input_and_coasts_to_a_stop():
+    driver = Driver().hold(move=1).drive(1.0)
+
+    driver.movement.enabled = False
+    driver.drive(1 / 3)
+
+    assert driver.speed == pytest.approx(100)  # coasting, exactly as if the input were released
+    driver.drive(1.0)
+    assert driver.speed == 0
+
+
+def test_disabled_driver_does_not_start_turning():
+    driver = Driver()
+    driver.movement.enabled = False
+
+    driver.hold(move=1, rotate=1).drive(0.5)
+
+    assert (driver.speed, driver.turn_rate) == (0, 0)

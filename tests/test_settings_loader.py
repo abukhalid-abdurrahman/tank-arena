@@ -5,7 +5,7 @@ import pytest
 
 from paths import SETTINGS_FILE
 from physics.collision_layers import CollisionLayer
-from resources.asset_catalog import SpriteId
+from resources.asset_catalog import SoundId, SpriteId
 from settings import DisplaySettings, GameSettings, LoadingSettings, SettingsError, load_settings
 
 
@@ -402,5 +402,40 @@ def test_audio_section_is_loaded(tmp_path):
 def test_invalid_audio_settings_are_rejected(tmp_path, audio, expected_message):
     with pytest.raises(SettingsError) as error:
         load_settings(write_settings(tmp_path, {"audio": audio}))
+
+    assert expected_message in str(error.value)
+
+
+def test_round_and_health_bar_sections_are_loaded(tmp_path):
+    battle = {
+        "rounds": {"ending_duration": 2.0, "result_duration": 4.5, "draw_sound": "EXPLOSION"},
+        "tank": {"health_bar": {"width": 80, "offset": 60, "low_health_fraction": 0.5}},
+    }
+
+    loaded = load_settings(write_settings(tmp_path, {"battle": battle})).battle
+
+    rounds, bar = loaded.rounds, loaded.tank.health_bar
+    assert (rounds.ending_duration, rounds.result_duration, rounds.draw_sound) == (2.0, 4.5, SoundId.EXPLOSION)
+    assert (bar.width, bar.offset, bar.low_health_fraction) == (80, 60, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("battle", "expected_message"),
+    [
+        pytest.param(
+            {"rounds": {"ending_duration": -1}}, "rounds.ending_duration' must be >= 0", id="negative ending"
+        ),
+        pytest.param({"rounds": {"victory_sound": "FANFARE"}}, "rounds.victory_sound' must be one of", id="bad sound"),
+        pytest.param({"tank": {"health_bar": {"width": 0}}}, "health_bar.width' must be >= 1", id="zero width"),
+        pytest.param(
+            {"tank": {"health_bar": {"low_health_fraction": 2}}},
+            "health_bar.low_health_fraction' must be <= 1",
+            id="threshold above full health",
+        ),
+    ],
+)
+def test_invalid_round_and_health_bar_settings_are_rejected(tmp_path, battle, expected_message):
+    with pytest.raises(SettingsError) as error:
+        load_settings(write_settings(tmp_path, {"battle": battle}))
 
     assert expected_message in str(error.value)

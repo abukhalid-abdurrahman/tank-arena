@@ -34,6 +34,13 @@
         ]
       },
       "max_health": 100,
+      "health_bar": {
+        "width": 56.0,
+        "height": 7.0,
+        "offset": 48.0,
+        "border": 1,
+        "low_health_fraction": 0.3
+      },
       "weapon": {
         "cooldown": 0.45,
         "muzzle_offset": {
@@ -187,6 +194,12 @@
         ],
         "sound": "EXPLOSION"
       }
+    },
+    "rounds": {
+      "ending_duration": 1.5,
+      "result_duration": 3.0,
+      "victory_sound": "VICTORY",
+      "draw_sound": "DEFEAT"
     },
     "players": [
       {
