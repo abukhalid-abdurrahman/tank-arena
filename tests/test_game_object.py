@@ -142,3 +142,43 @@ def test_destroyed_object_cannot_be_reactivated_or_extended():
     assert game_object.state is GameObjectState.DESTROYED
     with pytest.raises(RuntimeError, match="destroyed"):
         game_object.add_component(RecordingComponent("late", []))
+
+
+class FixedStepRecorder(Component):
+    """Records fixed steps and activation changes."""
+
+    def __init__(self):
+        super().__init__()
+        self.steps = []
+        self.activation_changes = []
+
+    def fixed_update(self, step):
+        self.steps.append(step)
+
+    def on_active_changed(self, active):
+        self.activation_changes.append(active)
+
+
+def test_fixed_update_reaches_components_only_while_active():
+    game_object = GameObject()
+    recorder = game_object.add_component(FixedStepRecorder())
+
+    game_object.fixed_update(0.01)
+    game_object.set_active(False)
+    game_object.fixed_update(0.01)
+
+    assert recorder.steps == [0.01]
+
+
+def test_components_hear_about_real_activation_changes_only():
+    game_object = GameObject()
+    recorder = game_object.add_component(FixedStepRecorder())
+
+    game_object.set_active(True)  # already active: no change
+    game_object.set_active(False)
+    game_object.set_active(False)
+    game_object.set_active(True)
+    game_object.destroy()
+    game_object.set_active(False)  # destroyed: ignored
+
+    assert recorder.activation_changes == [False, True]

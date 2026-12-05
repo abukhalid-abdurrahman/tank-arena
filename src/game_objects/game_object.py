@@ -98,8 +98,11 @@ class GameObject:
 
     def set_active(self, active: bool) -> None:
         """Pause or resume the object. A destroyed object stays destroyed."""
-        if self._state is not GameObjectState.DESTROYED:
-            self._state = GameObjectState.ACTIVE if active else GameObjectState.INACTIVE
+        if self._state is GameObjectState.DESTROYED or self.is_active == active:
+            return
+        self._state = GameObjectState.ACTIVE if active else GameObjectState.INACTIVE
+        for component in tuple(self._components.values()):
+            component.on_active_changed(active)
 
     def destroy(self) -> None:
         """Mark the object destroyed and let components clean up.
@@ -118,6 +121,12 @@ class GameObject:
             component.on_destroy()
 
     # --- Frame hooks --------------------------------------------------------
+
+    def fixed_update(self, step: float) -> None:
+        if not self.is_active:
+            return
+        for component in tuple(self._components.values()):
+            component.fixed_update(step)
 
     def update(self, delta_time: float) -> None:
         if not self.is_active:

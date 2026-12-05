@@ -77,7 +77,7 @@ def _build_scene_manager(
     """Register the scene factories (Scene ID and how to build that scene) and start with loading."""
     scene_factories = {
         SceneId.MAIN_MENU: partial(MainMenuScene, resources, screen_size),
-        SceneId.BATTLE: partial(BattleScene, resources, settings.battle, input_system),
+        SceneId.BATTLE: partial(BattleScene, resources, settings.battle, input_system, screen_size),
     }
     loading_scene = LoadingScene(
         resources=resources,

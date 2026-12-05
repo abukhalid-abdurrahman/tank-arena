@@ -53,8 +53,10 @@ SCALE_NOT_POSITIVE = "Scale components must be positive, got {scale}."
 # --- Input -----------------------------------------------------------------
 LOG_CONTROLLER_CONNECTED = "Controller connected: {name} (instance {instance_id}) -> slot {slot}"
 LOG_CONTROLLER_DISCONNECTED = "Controller disconnected: instance {instance_id} (slot {slot} is free)"
-LOG_INPUT_EVENT = "Player {player_id}: {action} {event_type} {value:+.2f}"
 INPUT_UNKNOWN_KEY = "Player {player_id}: unknown key name {key_name!r} bound to {action}"
 INPUT_KEY_SHARED = "Key {key_name!r} is bound for both player {first} and player {second} on the shared keyboard"
 INPUT_UNKNOWN_PLAYER = "No input configured for player {player_id}"
 INPUT_WRONG_ACTION_TYPE = "{action} is a {actual} action, not a {expected} action"
+
+# --- Physics -----------------------------------------------------------------
+MASS_NOT_POSITIVE = "Mass must be positive, got {mass}."

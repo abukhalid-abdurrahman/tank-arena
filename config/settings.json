@@ -9,8 +9,66 @@
     "dots_step_interval": 0.4
   },
   "battle": {
+    "physics": {
+      "update_rate_hz": 120,
+      "max_substeps": 8,
+      "solver_iterations": 4,
+      "restitution": 0.0
+    },
     "tank": {
-      "scale": 0.35
+      "scale": 0.35,
+      "mass": 1.0,
+      "collider": {
+        "width": 56,
+        "height": 66,
+        "offset": {
+          "x": 0,
+          "y": 2
+        },
+        "layer": "TANK",
+        "mask": [
+          "TANK",
+          "OBSTACLE",
+          "BOUNDARY"
+        ]
+      },
+      "movement": {
+        "forward_acceleration": 240,
+        "reverse_acceleration": 170,
+        "max_forward_speed": 190,
+        "max_reverse_speed": 110,
+        "brake_deceleration": 520,
+        "coast_deceleration": 300,
+        "angular_acceleration": 320,
+        "max_angular_velocity": 110,
+        "angular_deceleration": 480
+      },
+      "track_marks": {
+        "spacing": 10,
+        "width": 52,
+        "opacity": 0.35
+      },
+      "dust": {
+        "max_particles": 96,
+        "emission_rate": 36,
+        "min_speed": 20,
+        "lifetime": 0.9,
+        "size": 30,
+        "opacity": 0.55,
+        "drift_speed": 14,
+        "track_offset": {
+          "x": 20,
+          "y": 30
+        }
+      },
+      "engine_sound": {
+        "engine_sound": "TANK_ENGINE",
+        "tracks_sound": "TANK_MOVEMENT",
+        "idle_volume": 0.12,
+        "max_volume": 0.45,
+        "tracks_max_volume": 0.35,
+        "volume_change_rate": 1.5
+      }
     },
     "players": [
       {

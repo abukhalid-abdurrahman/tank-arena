@@ -26,6 +26,11 @@ class GameObjectCollection:
         self._game_objects.append(game_object)
         return game_object
 
+    def fixed_update(self, step: float) -> None:
+        """Advance every object by one fixed physics step (see Component.fixed_update)."""
+        for game_object in tuple(self._game_objects):
+            game_object.fixed_update(step)
+
     def update(self, delta_time: float) -> None:
         # Iterate over a snapshot: objects spawned during this update (e.g. a
         # shell fired this frame) start updating on the next frame.

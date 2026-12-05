@@ -1,13 +1,10 @@
 """The whole input pipeline: settings -> factory -> InputSystem -> PlayerInput, with fake devices."""
 
 import dataclasses
-import logging
 
 import pygame
 import pytest
 
-from components.input_diagnostics_component import InputDiagnosticsComponent
-from game_objects.game_object import GameObject
 from input_fakes import FakeJoystick, FakeJoystickPort, FakeKeyboard, resolve_key
 from input_system.actions import InputAction, InputEventType
 from input_system.dualsense_layout import DualSenseAxis, DualSenseButton
@@ -199,18 +196,3 @@ def test_shared_key_is_fine_when_one_player_uses_a_controller():
 
     InputRig(devices=(KEYBOARD, CONTROLLER), players=(DEFAULT_INPUT_PLAYERS[0], stealing))
 
-
-def test_diagnostics_component_logs_own_player_and_stops_after_destroy(caplog):
-    rig = InputRig()
-    tank = GameObject()
-    tank.add_component(InputDiagnosticsComponent(rig.player(2)))
-    caplog.set_level(logging.INFO)
-
-    rig.keyboard.press("space", "return")
-    rig.frame()
-    tank.destroy()
-    rig.keyboard.release("return")
-    rig.frame()
-
-    logged = [record.getMessage() for record in caplog.records if "Player" in record.getMessage()]
-    assert logged == ["Player 2: SHOOT PRESSED +1.00"]

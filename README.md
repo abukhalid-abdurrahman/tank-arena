@@ -18,11 +18,17 @@ Implemented so far:
   `STARTUP_SCENE` in `src/main.py` chooses which one follows loading.
 - GameObject / Component architecture: `TransformComponent`,
   `SpriteComponent`, `AudioComponent`.
-- Two configurable player tanks (Player 1 blue, Player 2 red) standing at their
-  spawn points in the Battle scene.
+- Two configurable player tanks (Player 1 blue, Player 2 red) spawned in the
+  Battle scene.
 - Input system: keyboard and DualSense controllers, logical actions and
   normalized axes per player, configurable device assignment and bindings.
-  Tanks log their player's input events; there is no movement yet.
+- Physics: a generic `PhysicsSystem` with oriented-box colliders (SAT),
+  collision layers, static and dynamic bodies, sliding collision response
+  and world bounds, run on a fixed timestep.
+- Tank movement with inertia: acceleration, braking, coasting and rotational
+  inertia, all configurable.
+- Movement effects: track marks on the ground, pooled dust particles and an
+  engine sound that follows how hard the tank works.
 
 ## Technology stack
 
@@ -45,8 +51,11 @@ tanks-arena/
 │   ├── settings/           # settings schema + validating loader
 │   ├── resources/          # asset catalog, cache, resource manager, preloader, icon loader
 │   ├── scenes/             # Scene base class, SceneId, SceneManager, one file per scene
-│   ├── game_objects/       # GameObject, GameObjectCollection, Tank, tank factory
-│   ├── components/         # Component base, transform, sprite, audio, input diagnostics
+│   ├── math_utils.py       # move_towards, sign
+│   ├── game_objects/       # GameObject, GameObjectCollection, Tank, TankFactory
+│   ├── components/         # transform, sprite, audio, rigid body, collider, tank movement, effects
+│   ├── physics/            # shapes, SAT detection, response, layers, world bounds, fixed timestep, PhysicsSystem
+│   ├── effects/            # particle pool, ground decals, effect image preparation
 │   ├── input_system/       # actions, axis math, devices, sources, PlayerInput, InputSystem
 │   └── ui/                 # colors, image scaling, text rendering, dots animation
 ├── tests/                  # pytest suite
@@ -90,6 +99,7 @@ out-of-range values stop the game with a message naming the setting.
 | `loading.min_loading_duration` | float | 1.0 | ≥ 0.0 (seconds) |
 | `loading.dots_step_interval`   | float | 0.4 | ≥ 0.05 (seconds) |
 | `battle.tank.scale`            | float | 0.35 | 0.05 – 4.0 |
+| `battle.tank.mass`             | float | 1.0 | > 0 (relative; equal masses push each other equally) |
 | `battle.players`               | list  | 2 players | exactly 2 entries, unique `player_id` |
 | `battle.players[i].player_id`  | int   | 1, 2 | ≥ 1 |
 | `battle.players[i].tank_sprite` | sprite name | `BLUE_TANK`, `RED_TANK` | any `SpriteId` member name |
@@ -97,6 +107,40 @@ out-of-range values stop the game with a message naming the setting.
 | `battle.players[i].initial_direction_degrees` | float | 90, 270 | 0 – 360 |
 
 Directions are in degrees, clockwise, with 0 = facing up (90 = right, 270 = left).
+
+### Physics (`battle.physics` section)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `update_rate_hz` | 120 | fixed physics steps per second (30 – 480) |
+| `max_substeps` | 8 | most physics steps per rendered frame; time beyond is dropped |
+| `solver_iterations` | 4 | collision resolution passes per step |
+| `restitution` | 0.0 | bounce: 0 = slide/stop, 1 = fully elastic |
+
+### Tank (`battle.tank` section)
+
+Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `collider.width` / `.height` | 56 / 66 | hull size in world pixels (independent of the sprite) |
+| `collider.offset` | `{x: 0, y: 2}` | hull center relative to the tank center, in tank-local axes |
+| `collider.layer` / `.mask` | `TANK` / `[TANK, OBSTACLE, BOUNDARY]` | what the tank is, what it collides with (`CollisionLayer` names) |
+| `movement.forward_acceleration` / `reverse_acceleration` | 240 / 170 | how quickly speed builds up |
+| `movement.max_forward_speed` / `max_reverse_speed` | 190 / 110 | top speeds |
+| `movement.brake_deceleration` | 520 | slowing down when input opposes motion |
+| `movement.coast_deceleration` | 300 | rolling to a stop with no input |
+| `movement.angular_acceleration` | 320 | how quickly turning builds up |
+| `movement.max_angular_velocity` | 110 | top turning rate |
+| `movement.angular_deceleration` | 480 | turning slows down on release or reversal |
+| `track_marks.spacing` / `width` / `opacity` | 10 / 52 / 0.35 | imprint every N px travelled; imprint width; alpha 0–1 |
+| `dust.max_particles` | 96 | pool size per tank (oldest recycled when full) |
+| `dust.emission_rate` / `min_speed` | 36 / 20 | puffs per second at full speed; no dust below this speed |
+| `dust.lifetime` / `size` / `opacity` / `drift_speed` | 0.9 / 30 / 0.55 / 14 | puff lifetime (s), largest frame size (px), alpha, random drift (px/s) |
+| `dust.track_offset` | `{x: 20, y: 30}` | rear of each track relative to the center (x mirrored for the other track) |
+| `engine_sound.engine_sound` / `tracks_sound` | `TANK_ENGINE` / `TANK_MOVEMENT` | `SoundId` names of the two loops |
+| `engine_sound.idle_volume` / `max_volume` / `tracks_max_volume` | 0.12 / 0.45 / 0.35 | loudness at rest and at full effort |
+| `engine_sound.volume_change_rate` | 1.5 | volume change per second (smooth swell and fade) |
 
 ### Input (`input` section)
 
@@ -180,16 +224,26 @@ adding one dataclass field there; the loader validates it automatically.
   position (the object's center, `Vector2`), rotation (degrees, clockwise,
   0 = up) and per-axis scale. Every other component reads or changes it, so
   no component keeps its own copy of position or rotation.
-- **Component lifecycle**: `on_attach` → `update` / `render` every frame
-  while active → `on_destroy`. Every hook is optional.
+- **Component lifecycle**: `on_attach` → `fixed_update` (per physics step)
+  / `update` / `render` (per frame) while active → `on_destroy`.
+  `on_active_changed` fires when the object is paused or resumed. Every hook
+  is optional.
 - **`SpriteComponent`** draws the shared, cached image scaled and rotated by
   the transform, centered on the position, so the sprite turns around its
   center. The transformed copy is cached until the transform changes.
 - **`AudioComponent`** plays catalog sounds through the cached ResourceManager
-  and stays silent when no audio device exists.
+  and stays silent when no audio device exists. It owns looping sounds:
+  they pause with the object and always stop when it is destroyed.
+- **`RigidBodyComponent`** (velocity, angular velocity, mass) makes an object
+  dynamic. **`ColliderComponent`** (shape, offset, layer, mask, `enabled`)
+  makes it solid. A collider without a rigid body is static.
+- **`TankMovementComponent`** turns `MOVE` / `ROTATE` into velocity with
+  inertia. **`TrackMarksComponent`**, **`DustComponent`** and
+  **`EngineSoundComponent`** react to the resulting motion.
 - **`Tank`** derives from `GameObject` and only declares its composition and
-  owner (`player_id`). `create_tank` builds a tank from `PlayerSettings`, so
-  the Tank class contains no player-specific code.
+  owner (`player_id`). `TankFactory` builds tanks from `PlayerSettings` and
+  prepares the shared effect images once, so the Tank class contains no
+  player-specific code.
 - **`GameObjectCollection`** updates and renders a scene's objects and removes
   destroyed ones after the update pass. That is how an object will later
   leave the battle without other systems knowing about it.
@@ -234,10 +288,58 @@ consumers: get_axis(MOVE), is_pressed(SHOOT), subscribe(listener)
 - **Game loop**: it passes events to `InputSystem.handle_event` (device
   connections only) and calls `InputSystem.update()` before the scene
   updates. It never inspects a key.
-- **Diagnostics**: `InputDiagnosticsComponent` is attached to each tank in
-  the Battle scene and logs that player's events (run the game and watch the
-  terminal). It subscribes on attach and unsubscribes on destroy, the
-  pattern future movement and weapon components will follow.
+- **Consumers**: `TankMovementComponent` polls its own player's
+  `PlayerInput` axes every physics step. It never sees keys or buttons.
+
+## Physics
+
+```
+BattleScene.update(dt)
+ ├─ FixedTimestep.advance(dt) → N steps of 1/update_rate_hz (capped at max_substeps)
+ │    for each step:
+ │      game_objects.fixed_update(step)   ← TankMovementComponent sets velocity
+ │      physics.step(step)                ← integrate, then resolve collisions + bounds
+ └─ game_objects.update(dt)               ← effects, sound
+```
+
+- **Generic**: `PhysicsSystem` works only with transform, rigid body and
+  collider components. It never imports tanks, input, scenes or rendering
+  (an architecture test checks this).
+- **Detection**: colliders are oriented rectangles. A cheap axis-aligned box
+  test rejects far pairs, then the Separating Axis Theorem gives the exact
+  answer plus a contact normal and penetration depth.
+- **Layers**: each collider has a `layer` and a `mask`. A pair collides only
+  if each one's mask contains the other's layer.
+- **Response**: overlapping bodies are pushed apart along the normal, split
+  by inverse mass (a static body never moves). Then only the velocity *into*
+  the surface is removed, so a tank hitting a wall at an angle slides along
+  it. `restitution` 0 means no bounce.
+- **World bounds**: the scene passes its size to `WorldBounds`. The rotated
+  collider's bounding box must stay inside, so no part of the hull leaves
+  the screen. Bodies stop or slide along the edge and never bounce.
+- **Fixed timestep**: physics always advances in equal steps, so motion and
+  collisions are identical at 30 or 240 FPS, and a long frame cannot make a
+  tank tunnel through another.
+
+## Tank movement and effects
+
+- **Inertia**: each step the forward speed moves toward a target at a
+  limited rate (`move_towards`). Input along the motion accelerates, input
+  against it brakes to a full stop first, no input coasts to a stop.
+  Rotation uses the same rules with its own rates. Moving and turning work
+  at the same time, and a tank can turn on the spot.
+- **Physics is the source of truth**: the current speed is read back from the
+  rigid body each step, so a tank stopped by a wall does not keep a phantom
+  speed.
+- **Track marks** are stamped every `spacing` pixels actually travelled into
+  one shared ground surface (`GroundDecals`), drawn under the tanks.
+  Turning on the spot leaves no marks.
+- **Dust** uses a per-tank `ParticlePool` (Object Pool pattern), so no
+  objects are allocated while driving. Emission scales with speed, and each
+  puff is drawn with the smoke-sheet frame that matches its age.
+- **Engine sound**: two loops (engine and tracks) whose volume follows the
+  smoothed "effort" (speed or turning rate). Pygame can't change pitch at
+  runtime, so effort is expressed through volume.
 
 ## Architectural decisions
 
@@ -264,3 +366,12 @@ consumers: get_axis(MOVE), is_pressed(SHOOT), subscribe(listener)
 - **One component per type, looked up by exact class.** Simple, predictable
   and O(1). Entities that need two of something will get a component that
   holds a list.
+- **Fixed-timestep physics, variable-rate effects.** Movement and collisions
+  need determinism; dust, marks and sound only need to look smooth.
+- **Static vs dynamic is decided by components.** A collider without a
+  rigid body is static. A separate flag could contradict the components.
+- **Arcade collision response.** Position correction plus a normal-only
+  impulse. No friction or spin, because tanks should slide, not tumble.
+- **All-pairs collision checks.** O(n²) is negligible for two tanks and a few
+  obstacles. A spatial grid would only be worth it once measurements show
+  a need.

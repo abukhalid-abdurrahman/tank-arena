@@ -22,7 +22,9 @@ from typing import Tuple
 import strings
 from resources.asset_catalog import SpriteId
 from settings.input_settings import InputSettings
+from settings.physics_settings import PhysicsSettings
 from settings.schema import bounded
+from settings.tank_settings import TankSettings
 
 # Smallest window the UI is designed to fit into.
 MIN_WINDOW_WIDTH = 640
@@ -42,10 +44,6 @@ FULL_TURN_DEGREES = 360.0
 DIRECTION_UP = 0.0
 DIRECTION_RIGHT = 90.0
 DIRECTION_LEFT = 270.0
-
-# Sprite scale limits: below this a tank is invisible; above, it fills the arena.
-MIN_SPRITE_SCALE = 0.05
-MAX_SPRITE_SCALE = 4.0
 
 
 @dataclass(frozen=True)
@@ -77,14 +75,6 @@ class PositionSettings:
 
 
 @dataclass(frozen=True)
-class TankSettings:
-    """Parameters shared by every tank, whoever controls it."""
-
-    # Uniform scale applied to the tank sprite (the source art is 256x256 px).
-    scale: float = bounded(0.35, minimum=MIN_SPRITE_SCALE, maximum=MAX_SPRITE_SCALE)
-
-
-@dataclass(frozen=True)
 class PlayerSettings:
     """Everything that differs between players. The Tank class itself stays player-agnostic."""
 
@@ -113,8 +103,9 @@ DEFAULT_PLAYERS = (
 
 @dataclass(frozen=True)
 class BattleSettings:
-    """Setup of a battle: shared tank parameters and one entry per player."""
+    """Setup of a battle: physics, shared tank parameters and one entry per player."""
 
+    physics: PhysicsSettings = field(default_factory=PhysicsSettings)
     tank: TankSettings = field(default_factory=TankSettings)
     players: Tuple[PlayerSettings, ...] = bounded(DEFAULT_PLAYERS, minimum=PLAYER_COUNT, maximum=PLAYER_COUNT)
 

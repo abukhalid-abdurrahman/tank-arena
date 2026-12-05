@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from paths import SETTINGS_FILE
+from physics.collision_layers import CollisionLayer
 from resources.asset_catalog import SpriteId
 from settings import DisplaySettings, GameSettings, LoadingSettings, SettingsError, load_settings
 
@@ -198,6 +199,28 @@ def test_player_list_is_loaded_with_sprite_names_mapped_to_enum(tmp_path):
             id="direction above full turn",
         ),
         pytest.param({"tank": {"scale": 0}}, "battle.tank.scale' must be >= 0.05", id="zero tank scale"),
+        pytest.param({"physics": {"update_rate_hz": 0}}, "battle.physics.update_rate_hz' must be >=", id="zero physics rate"),
+        pytest.param({"physics": {"max_substeps": 0}}, "battle.physics.max_substeps' must be >= 1", id="no substeps"),
+        pytest.param({"physics": {"restitution": 1.5}}, "battle.physics.restitution' must be <= 1", id="restitution above one"),
+        pytest.param({"tank": {"mass": 0}}, "battle.tank.mass' must be >=", id="zero mass"),
+        pytest.param(
+            {"tank": {"movement": {"max_forward_speed": -5}}},
+            "battle.tank.movement.max_forward_speed' must be >=",
+            id="negative max speed",
+        ),
+        pytest.param(
+            {"tank": {"collider": {"layer": "WALL"}}},
+            "battle.tank.collider.layer",
+            id="unknown collision layer",
+        ),
+        pytest.param(
+            {"tank": {"dust": {"opacity": 2}}}, "battle.tank.dust.opacity' must be <= 1", id="dust opacity above one"
+        ),
+        pytest.param(
+            {"tank": {"engine_sound": {"engine_sound": "HORN"}}},
+            "battle.tank.engine_sound.engine_sound",
+            id="unknown engine sound",
+        ),
     ],
 )
 def test_invalid_battle_settings_are_rejected(tmp_path, battle, expected_message):
@@ -297,3 +320,21 @@ def test_invalid_input_settings_are_rejected(tmp_path, input_section, expected_m
         load_settings(write_settings(tmp_path, {"input": input_section}))
 
     assert expected_message in str(error.value)
+
+
+def test_physics_and_tank_sections_are_loaded(tmp_path):
+    battle = {
+        "physics": {"update_rate_hz": 60, "restitution": 0.25},
+        "tank": {
+            "collider": {"width": 40, "offset": {"x": 1, "y": -3}, "mask": ["TANK", "BOUNDARY"]},
+            "movement": {"max_forward_speed": 250},
+        },
+    }
+
+    loaded = load_settings(write_settings(tmp_path, {"battle": battle})).battle
+
+    assert (loaded.physics.update_rate_hz, loaded.physics.restitution) == (60, 0.25)
+    assert loaded.tank.collider.width == 40
+    assert (loaded.tank.collider.offset.x, loaded.tank.collider.offset.y) == (1, -3)
+    assert loaded.tank.collider.mask == (CollisionLayer.TANK, CollisionLayer.BOUNDARY)
+    assert loaded.tank.movement.max_forward_speed == 250

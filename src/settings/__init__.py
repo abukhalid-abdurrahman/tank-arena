@@ -7,7 +7,6 @@ from settings.game_settings import (
     LoadingSettings,
     PlayerSettings,
     PositionSettings,
-    TankSettings,
 )
 from settings.input_settings import (
     ControllerBindingSettings,
@@ -17,11 +16,26 @@ from settings.input_settings import (
     KeyBindingSettings,
     PlayerInputSettings,
 )
+from settings.physics_settings import ColliderSettings, OffsetSettings, PhysicsSettings
+from settings.tank_settings import (
+    DustSettings,
+    EngineSoundSettings,
+    TankMovementSettings,
+    TankSettings,
+    TrackMarkSettings,
+)
 from settings.settings_loader import SettingsError, load_settings
 
 __all__ = [
     "BattleSettings",
+    "ColliderSettings",
     "ControllerBindingSettings",
+    "DustSettings",
+    "EngineSoundSettings",
+    "OffsetSettings",
+    "PhysicsSettings",
+    "TankMovementSettings",
+    "TrackMarkSettings",
     "ControllerResponseSettings",
     "InputDeviceType",
     "InputSettings",

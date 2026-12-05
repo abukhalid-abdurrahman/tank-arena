@@ -1,0 +1,216 @@
+"""PhysicsSystem with generic boxes: integration, collisions, sliding and world bounds."""
+
+import pytest
+from pygame.math import Vector2
+
+from components.rigid_body_component import RigidBodyComponent
+from game_objects.game_object import GameObject
+from physics.collision_detection import detect_polygon_collision
+from physics.collision_layers import CollisionLayer
+from physics_fixtures import (
+    WORLD_SIZE,
+    collider_of,
+    make_body,
+    make_obstacle,
+    make_physics,
+    velocity_of,
+    world_bounds,
+)
+
+STEP = 1 / 120
+
+
+def run(physics, steps, step=STEP):
+    for _ in range(steps):
+        physics.step(step)
+
+
+def overlap_depth(first, second):
+    contact = detect_polygon_collision(collider_of(first).world_polygon(), collider_of(second).world_polygon())
+    return 0.0 if contact is None else contact.depth
+
+
+def test_integration_moves_and_turns_dynamic_bodies():
+    body = make_body((100, 100), velocity=(60, -30))
+    body.get_component(RigidBodyComponent).angular_velocity = 90
+    physics = make_physics(body)
+
+    run(physics, 120)
+
+    assert tuple(round(value, 6) for value in body.transform.position) == (160, 70)
+    assert body.transform.rotation == pytest.approx(90)
+
+
+def test_static_obstacle_never_moves():
+    wall = make_obstacle((110, 100))
+    physics = make_physics(make_body((100, 100), velocity=(200, 0)), wall)
+
+    run(physics, 60)
+
+    assert tuple(wall.transform.position) == (110, 100)
+
+
+def test_body_cannot_pass_through_a_static_wall():
+    body = make_body((50, 100), velocity=(300, 0))
+    wall = make_obstacle((150, 100), size=(20, 200))
+    physics = make_physics(body, wall)
+
+    run(physics, 240)
+
+    # Wall's left face is at x=140, body half-width 10: center stops at 130.
+    assert body.transform.position.x == pytest.approx(130, abs=0.01)
+    assert velocity_of(body).x == pytest.approx(0)
+
+
+def test_head_on_bodies_stop_without_passing_through_or_gaining_speed():
+    left = make_body((100, 100), velocity=(150, 0))
+    right = make_body((200, 100), velocity=(-150, 0))
+    physics = make_physics(left, right)
+
+    run(physics, 120)
+
+    assert left.transform.position.x < right.transform.position.x
+    assert overlap_depth(left, right) == pytest.approx(0, abs=0.01)
+    # With zero restitution the approach speed is absorbed, never amplified.
+    assert velocity_of(left).length() + velocity_of(right).length() <= 300
+
+
+def test_moving_body_pushes_a_resting_one():
+    pusher = make_body((100, 100), velocity=(100, 0))
+    resting = make_body((125, 100))
+    physics = make_physics(pusher, resting)
+
+    run(physics, 30)
+
+    assert resting.transform.position.x > 125
+    assert overlap_depth(pusher, resting) == pytest.approx(0, abs=0.01)
+
+
+def test_collision_is_reported_for_the_step_it_happened():
+    first, second = make_body((100, 100)), make_body((115, 100))
+    physics = make_physics(first, second)
+
+    physics.step(STEP)
+
+    (collision,) = physics.collisions
+    assert {collision.first, collision.second} == {first, second}
+    assert collision.contact.depth == pytest.approx(5)
+
+
+def test_deep_penetration_is_reduced_to_zero():
+    first, second = make_body((100, 100)), make_body((102, 100))
+    physics = make_physics(first, second)
+
+    physics.step(STEP)
+
+    assert overlap_depth(first, second) == pytest.approx(0, abs=0.01)
+
+
+def test_body_slides_along_a_wall_it_hits_at_an_angle():
+    # Driving down-right into a horizontal floor below.
+    body = make_body((100, 100), velocity=(100, 100))
+    floor = make_obstacle((200, 140), size=(400, 20))
+    physics = make_physics(body, floor)
+
+    run(physics, 120)
+
+    assert body.transform.position.y == pytest.approx(120, abs=0.01)  # resting on the floor's top face (130 - 10)
+    assert body.transform.position.x > 150  # kept moving sideways
+    assert velocity_of(body).x == pytest.approx(100)
+    assert velocity_of(body).y == pytest.approx(0)
+
+
+@pytest.mark.parametrize(
+    ("position", "velocity", "axis", "expected"),
+    [
+        pytest.param((20, 150), (-200, 0), 0, 10, id="left edge"),
+        pytest.param((380, 150), (200, 0), 0, WORLD_SIZE[0] - 10, id="right edge"),
+        pytest.param((200, 20), (0, -200), 1, 10, id="top edge"),
+        pytest.param((200, 280), (0, 200), 1, WORLD_SIZE[1] - 10, id="bottom edge"),
+    ],
+)
+def test_body_stops_at_each_world_edge_without_bouncing(position, velocity, axis, expected):
+    body = make_body(position, velocity=velocity)
+    physics = make_physics(body, bounds=world_bounds())
+
+    run(physics, 60)
+
+    assert body.transform.position[axis] == pytest.approx(expected)
+    assert velocity_of(body)[axis] == 0
+
+
+def test_rotated_collider_stays_fully_inside_the_world():
+    body = make_body((15, 150), size=(20, 60), velocity=(-100, 0), rotation=90)
+    physics = make_physics(body, bounds=world_bounds())
+
+    run(physics, 60)
+
+    # Rotated 90 degrees, the 60-long box spans 60 px horizontally.
+    assert collider_of(body).world_bounds().left == pytest.approx(0)
+    assert body.transform.position.x == pytest.approx(30)
+
+
+def test_body_slides_along_the_world_edge():
+    body = make_body((15, 150), velocity=(-100, 50))
+    physics = make_physics(body, bounds=world_bounds())
+
+    run(physics, 60)
+
+    assert velocity_of(body) == Vector2(0, 50)
+    assert body.transform.position.y > 150
+
+
+def test_body_not_masked_against_boundary_may_leave_the_world():
+    body = make_body((15, 150), velocity=(-100, 0), mask=(CollisionLayer.TANK,))
+    physics = make_physics(body, bounds=world_bounds())
+
+    run(physics, 60)
+
+    assert body.transform.position.x < 0
+
+
+def test_disabled_collider_still_moves_but_passes_through():
+    ghost = make_body((50, 100), velocity=(300, 0))
+    collider_of(ghost).enabled = False
+    wall = make_obstacle((150, 100), size=(20, 200))
+    physics = make_physics(ghost, wall)
+
+    run(physics, 120)
+
+    assert ghost.transform.position.x > 200
+
+
+def test_layers_that_ignore_each_other_do_not_collide():
+    tank = make_body((100, 100), velocity=(100, 0), mask=(CollisionLayer.TANK,))
+    crate = make_obstacle((115, 100))
+    physics = make_physics(tank, crate)
+
+    physics.step(STEP)
+
+    assert physics.collisions == ()
+
+
+def test_destroyed_objects_leave_the_simulation():
+    first, second = make_body((100, 100)), make_body((115, 100))
+    physics = make_physics(first, second)
+    second.destroy()
+
+    physics.step(STEP)
+
+    assert physics.collisions == ()
+    assert tuple(first.transform.position) == (100, 100)
+
+
+def test_inactive_objects_are_not_simulated():
+    body = make_body((100, 100), velocity=(100, 0))
+    physics = make_physics(body)
+    body.set_active(False)
+
+    run(physics, 10)
+
+    assert tuple(body.transform.position) == (100, 100)
+
+
+def test_adding_an_object_without_a_collider_fails_clearly():
+    with pytest.raises(LookupError):
+        make_physics(GameObject())
