@@ -22,6 +22,11 @@ class ColliderComponent(Component):
 
     Static or dynamic is not a flag here: an owner with a RigidBodyComponent
     is dynamic, anything else is static (see ``is_static``).
+
+    A *trigger* collider is detected and reported like any other, but the
+    physics system never pushes anything apart because of it. Projectiles
+    are triggers: a shell must not shove a tank, it reports the hit and
+    lets combat code decide what happens.
     """
 
     def __init__(
@@ -30,12 +35,14 @@ class ColliderComponent(Component):
         layer: CollisionLayer,
         mask: Iterable[CollisionLayer],
         offset: Vector2 = Vector2(),
+        is_trigger: bool = False,
     ) -> None:
         super().__init__()
         self.shape = shape
         self.layer = layer
         self.mask = combine_layers(mask)
         self.offset = Vector2(offset)
+        self.is_trigger = is_trigger
         self.enabled = True
 
     @property

@@ -7,15 +7,23 @@ from typing import Optional, Tuple
 import pygame
 from pygame.math import Vector2
 
+from combat.launch import ProjectileLauncher
+from components.ammunition_component import AmmunitionComponent
 from components.audio_component import AudioComponent, SoundSource
 from components.collider_component import ColliderComponent
 from components.dust_component import DustComponent
 from components.engine_sound_component import EngineSoundComponent
+from components.health_component import HealthComponent
+from components.muzzle_flash_component import MuzzleFlashComponent
 from components.rigid_body_component import RigidBodyComponent
 from components.sprite_component import SpriteComponent
 from components.tank_movement_component import TankMovementComponent
+from components.team_component import TeamComponent
 from components.track_marks_component import TrackMarksComponent
 from components.transform_component import VectorLike
+from components.weapon_component import WeaponComponent
+from components.weapon_sound_component import WeaponSoundComponent
+from effects.animation import AnimationClip
 from effects.ground_decals import GroundDecals
 from game_objects.game_object import GameObject
 from input_system.player_input import PlayerInput
@@ -30,6 +38,7 @@ class TankVisuals:
     sprite: pygame.Surface
     track_stamp: pygame.Surface
     dust_frames: Tuple[pygame.Surface, ...]
+    muzzle_flash: AnimationClip
 
 
 class Tank(GameObject):
@@ -44,15 +53,22 @@ class Tank(GameObject):
     RigidBodyComponent          velocity and mass (makes the tank dynamic)
     ColliderComponent           solid hull footprint for the PhysicsSystem
     TankMovementComponent       player input -> velocity, with inertia
+    HealthComponent             hit points; others subscribe to changes
+    TeamComponent               which side the tank fights for (its player)
+    AmmunitionComponent         finite supply of shells
+    WeaponComponent             Shoot input -> projectiles, with cooldown
     TrackMarksComponent         imprints on the ground while travelling
     DustComponent               dust puffs behind the tracks
     SpriteComponent             draws the hull
+    MuzzleFlashComponent        flash at the barrel after each shot
     AudioComponent              owns sound playback and loop lifetime
     EngineSoundComponent        engine/track loudness from motion
+    WeaponSoundComponent        firing sound after each shot
     ==========================  ===============================================
 
     Order matters only for drawing: dust is added before the sprite, so
-    the tank is drawn on top of its own dust.
+    the tank is drawn on top of its own dust, and the muzzle flash after
+    it, so the flash is drawn over the barrel.
 
     Nothing here refers to a specific player. Player 1 and Player 2
     differ only in the values passed in, which come from configuration.
@@ -68,12 +84,15 @@ class Tank(GameObject):
         player_input: PlayerInput,
         sound_source: SoundSource,
         ground: GroundDecals,
+        launcher: ProjectileLauncher,
         rng: Optional[random.Random] = None,
     ) -> None:
         super().__init__(position=position, rotation=direction_degrees, scale=(settings.scale, settings.scale))
         self._player_id = player_id
         movement = settings.movement
         collider = settings.collider
+        weapon_settings = settings.weapon
+        ammunition = weapon_settings.ammunition
 
         self.add_component(RigidBodyComponent(settings.mass))
         self.add_component(
@@ -85,13 +104,19 @@ class Tank(GameObject):
             )
         )
         self.add_component(TankMovementComponent(player_input, movement))
+        self.add_component(HealthComponent(settings.max_health))
+        self.add_component(TeamComponent(player_id))
+        self.add_component(AmmunitionComponent(ammunition.maximum, ammunition.initial))
+        weapon = self.add_component(WeaponComponent(player_input, weapon_settings, launcher))
         self.add_component(TrackMarksComponent(ground, visuals.track_stamp, settings.track_marks.spacing))
         self.add_component(DustComponent(visuals.dust_frames, settings.dust, movement.max_forward_speed, rng))
         self.add_component(SpriteComponent(visuals.sprite))
-        self.add_component(AudioComponent(sound_source))
+        self.add_component(MuzzleFlashComponent(weapon, visuals.muzzle_flash))
+        audio = self.add_component(AudioComponent(sound_source))
         self.add_component(
             EngineSoundComponent(settings.engine_sound, movement.max_forward_speed, movement.max_angular_velocity)
         )
+        self.add_component(WeaponSoundComponent(weapon, audio, weapon_settings.fire_sound))
 
     @property
     def player_id(self) -> int:

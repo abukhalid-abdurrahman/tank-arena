@@ -1,5 +1,10 @@
 """Small numeric helpers shared by simulation code."""
 
+# Float time steps never add up exactly (0.1 * 3 != 0.3). Timers treat
+# anything within this margin as "reached", so a 0.5 s cooldown ticked in
+# 1/120 s steps ends on step 60, not 61, and animations end on time.
+TIME_EPSILON = 1e-9
+
 
 def move_towards(current: float, target: float, max_delta: float) -> float:
     """Move ``current`` toward ``target`` by at most ``max_delta``, never overshooting.

@@ -1,13 +1,16 @@
 """Base class of every entity that exists in a scene."""
 
 from enum import Enum, auto
-from typing import Dict, Type, TypeVar
+from typing import TYPE_CHECKING, Dict, Type, TypeVar
 
 import pygame
 
 import strings
 from components.component import Component
 from components.transform_component import TransformComponent, VectorLike
+
+if TYPE_CHECKING:
+    from physics.collision_event import CollisionEvent
 
 ComponentType = TypeVar("ComponentType", bound=Component)
 
@@ -127,6 +130,13 @@ class GameObject:
             return
         for component in tuple(self._components.values()):
             component.fixed_update(step)
+
+    def handle_collision(self, collision: "CollisionEvent") -> None:
+        """Forward a collision to every component; stops early if a component destroys the object."""
+        for component in tuple(self._components.values()):
+            if not self.is_active:
+                return
+            component.on_collision(collision)
 
     def update(self, delta_time: float) -> None:
         if not self.is_active:

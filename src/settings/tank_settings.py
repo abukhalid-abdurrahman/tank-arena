@@ -1,11 +1,13 @@
-"""Tank configuration: movement feel, physical body and movement effects.
+"""Tank configuration: movement feel, physical body, health, weapon and movement effects.
 
 Units: distances in world pixels, time in seconds, angles in degrees.
 """
 
 from dataclasses import dataclass, field
 
+from physics.collision_layers import CollisionLayer
 from resources.asset_catalog import SoundId
+from settings.combat_settings import WeaponSettings
 from settings.physics_settings import ColliderSettings, OffsetSettings
 from settings.schema import bounded
 
@@ -15,6 +17,7 @@ MAX_SPRITE_SCALE = 4.0
 MIN_RATE = 1.0
 MIN_MASS = 0.01
 MAX_PARTICLES_LIMIT = 1000
+MIN_HEALTH = 1.0
 
 
 @dataclass(frozen=True)
@@ -93,8 +96,15 @@ class TankSettings:
     mass: float = bounded(1.0, minimum=MIN_MASS)
     # The hull footprint, excluding the barrel and transparent sprite padding.
     collider: ColliderSettings = field(
-        default_factory=lambda: ColliderSettings(width=56.0, height=66.0, offset=OffsetSettings(x=0.0, y=2.0))
+        default_factory=lambda: ColliderSettings(
+            width=56.0,
+            height=66.0,
+            offset=OffsetSettings(x=0.0, y=2.0),
+            mask=(CollisionLayer.TANK, CollisionLayer.OBSTACLE, CollisionLayer.BOUNDARY, CollisionLayer.PROJECTILE),
+        )
     )
+    max_health: float = bounded(100.0, minimum=MIN_HEALTH)
+    weapon: WeaponSettings = field(default_factory=WeaponSettings)
     movement: TankMovementSettings = field(default_factory=TankMovementSettings)
     track_marks: TrackMarkSettings = field(default_factory=TrackMarkSettings)
     dust: DustSettings = field(default_factory=DustSettings)

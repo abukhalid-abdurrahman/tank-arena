@@ -29,8 +29,42 @@
         "mask": [
           "TANK",
           "OBSTACLE",
-          "BOUNDARY"
+          "BOUNDARY",
+          "PROJECTILE"
         ]
+      },
+      "max_health": 100,
+      "weapon": {
+        "cooldown": 0.45,
+        "muzzle_offset": {
+          "x": 0,
+          "y": -38
+        },
+        "fire_sound": "TANK_SHOOTING",
+        "ammunition": {
+          "maximum": 30,
+          "initial": 30
+        },
+        "projectile": {
+          "speed": 560,
+          "damage": 20,
+          "lifetime": 2.5,
+          "sprite": "SHELL",
+          "length": 16,
+          "collider": {
+            "width": 5,
+            "height": 12,
+            "offset": {
+              "x": 0,
+              "y": 0
+            },
+            "layer": "PROJECTILE",
+            "mask": [
+              "TANK",
+              "OBSTACLE"
+            ]
+          }
+        }
       },
       "movement": {
         "forward_acceleration": 240,
@@ -68,6 +102,63 @@
         "max_volume": 0.45,
         "tracks_max_volume": 0.35,
         "volume_change_rate": 1.5
+      }
+    },
+    "effects": {
+      "muzzle_flash": {
+        "sheet": "MUZZLE",
+        "frame_duration": 0.035,
+        "size": 30,
+        "opacity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      "bullet_impact": {
+        "sheet": "BULLET_IMPACT",
+        "frame_duration": 0.06,
+        "size": 40,
+        "opacity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      "explosion": {
+        "sheet": "EXPLOSION",
+        "frame_duration": 0.06,
+        "size": 56,
+        "opacity": 1,
+        "offset": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      "smoke": {
+        "sheet": "SMOKE_CLOUD",
+        "frame_duration": 0.12,
+        "size": 44,
+        "opacity": 0.75,
+        "offset": {
+          "x": 0,
+          "y": -6
+        }
+      },
+      "target_hit": {
+        "effects": [
+          "SMOKE",
+          "EXPLOSION",
+          "BULLET_IMPACT"
+        ],
+        "sound": "EXPLOSION"
+      },
+      "obstacle_hit": {
+        "effects": [
+          "SMOKE",
+          "BULLET_IMPACT"
+        ],
+        "sound": "PROJECTILE_IMPACT"
       }
     },
     "players": [

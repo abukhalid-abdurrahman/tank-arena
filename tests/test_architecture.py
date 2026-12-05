@@ -66,3 +66,40 @@ def test_effects_do_not_depend_on_input_or_movement_logic(module):
 def test_game_loop_has_no_physics_or_tank_logic():
     forbidden = ("physics", "components", "game_objects")
     assert forbidden_imports(Path("main.py"), forbidden) == []
+
+
+COMBAT_MODULES = [
+    *modules_in("combat"),
+    Path("components/weapon_component.py"),
+    Path("components/projectile_component.py"),
+    Path("components/health_component.py"),
+    Path("components/ammunition_component.py"),
+    Path("components/lifetime_component.py"),
+    Path("game_objects/projectile.py"),
+    Path("game_objects/projectile_factory.py"),
+]
+
+
+@pytest.mark.parametrize("module", COMBAT_MODULES, ids=str)
+def test_combat_is_independent_of_scenes_devices_and_tanks(module):
+    forbidden = (
+        "scenes",
+        "input_system.devices",
+        "input_system.input_sources",
+        "input_system.input_system",
+        "game_objects.tank",
+        "game_objects.tank_factory",
+        "effects",
+    )
+    assert forbidden_imports(module, forbidden) == []
+
+
+@pytest.mark.parametrize("module", modules_in("physics"), ids=str)
+def test_physics_knows_nothing_about_combat(module):
+    forbidden = ("combat", "components.health_component", "components.projectile_component", "game_objects.projectile")
+    assert forbidden_imports(module, forbidden) == []
+
+
+def test_damage_reception_does_not_know_about_projectiles():
+    forbidden = ("combat", "game_objects.projectile", "components.projectile_component")
+    assert forbidden_imports(Path("components/health_component.py"), forbidden) == []

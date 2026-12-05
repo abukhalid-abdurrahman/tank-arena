@@ -81,6 +81,37 @@ def detect_polygon_collision(first: Polygon, second: Polygon) -> Optional[Contac
     return Contact(normal=best_axis, depth=smallest_overlap)
 
 
+def contact_point(first: Polygon, second: Polygon) -> Vector2:
+    """Estimate where two overlapping convex polygons touch.
+
+    SAT tells *how far* the shapes overlap, not *where*. A good, cheap
+    estimate is the average of the corners of each shape that lie inside
+    the other: a shell's nose inside a tank hull gives exactly the nose.
+    When no corner is inside (edges crossing like an X), the midpoint
+    between the two centers is used.
+    """
+    inside = [point for point in first if _contains(second, point)]
+    inside += [point for point in second if _contains(first, point)]
+    if inside:
+        return sum(inside, Vector2()) / len(inside)
+    return (polygon_center(first) + polygon_center(second)) / 2
+
+
+def _contains(polygon: Polygon, point: Vector2) -> bool:
+    """True if ``point`` is inside (or on the edge of) the convex ``polygon``.
+
+    The point is inside when it lies on the same side of every edge; the
+    sign of the 2D cross product tells which side.
+    """
+    sides = set()
+    for index, start in enumerate(polygon):
+        edge = polygon[(index + 1) % len(polygon)] - start
+        cross = edge.cross(point - start)
+        if cross:
+            sides.add(cross > 0)
+    return len(sides) <= 1
+
+
 def _separating_axis_candidates(first: Polygon, second: Polygon) -> Iterator[Vector2]:
     """Unit normals of every edge of both polygons."""
     for polygon in (first, second):

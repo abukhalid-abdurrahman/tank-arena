@@ -3,11 +3,15 @@
 import pytest
 from pygame.math import Vector2
 
+from components.collider_component import ColliderComponent
+from components.component import Component
 from components.rigid_body_component import RigidBodyComponent
 from game_objects.game_object import GameObject
 from physics.collision_detection import detect_polygon_collision
 from physics.collision_layers import CollisionLayer
+from physics.shapes import RectangleShape
 from physics_fixtures import (
+    EVERYTHING,
     WORLD_SIZE,
     collider_of,
     make_body,
@@ -214,3 +218,82 @@ def test_inactive_objects_are_not_simulated():
 def test_adding_an_object_without_a_collider_fails_clearly():
     with pytest.raises(LookupError):
         make_physics(GameObject())
+
+
+# --- Triggers and collision events ----------------------------------------------
+
+class CollisionRecorder(Component):
+    def __init__(self):
+        super().__init__()
+        self.events = []
+
+    def on_collision(self, collision):
+        self.events.append(collision)
+
+
+# Bodies that should notice projectiles must list the PROJECTILE layer too (masks are mutual).
+HITTABLE = EVERYTHING + (CollisionLayer.PROJECTILE,)
+
+
+def with_recorder(game_object):
+    return game_object.add_component(CollisionRecorder())
+
+
+def make_trigger(position, velocity=(0, 0)):
+    trigger = GameObject(position=position)
+    trigger.add_component(RigidBodyComponent(1.0)).velocity = Vector2(velocity)
+    trigger.add_component(
+        ColliderComponent(RectangleShape(20, 20), CollisionLayer.PROJECTILE, EVERYTHING, is_trigger=True)
+    )
+    return trigger
+
+
+def test_both_objects_hear_about_a_collision_with_opposite_normals():
+    first, second = make_body((100, 100)), make_body((115, 100))
+    first_events, second_events = with_recorder(first), with_recorder(second)
+
+    make_physics(first, second).step(STEP)
+
+    (first_event,), (second_event,) = first_events.events, second_events.events
+    assert first_event.other is second and second_event.other is first
+    assert tuple(first_event.normal) == (1, 0) and tuple(second_event.normal) == (-1, 0)
+    assert first_event.point == second_event.point
+
+
+def test_trigger_overlap_is_reported_but_nothing_is_pushed():
+    trigger = make_trigger((110, 100))
+    body = make_body((100, 100), mask=HITTABLE)
+    events = with_recorder(body)
+
+    make_physics(trigger, body).step(STEP)
+
+    assert len(events.events) == 1
+    assert tuple(body.transform.position) == (100, 100)
+    assert tuple(trigger.transform.position) == (110, 100)
+
+
+def test_contact_point_lies_where_the_shapes_overlap():
+    small = make_trigger((119, 100))  # spans x 109..129
+    big = make_body((90, 100), size=(40, 40), mask=HITTABLE)  # spans x 70..110
+    events = with_recorder(small)
+
+    make_physics(small, big).step(STEP)
+
+    (event,) = events.events
+    assert 109 <= event.point.x <= 110
+
+
+class SelfDestructOnHit(Component):
+    def on_collision(self, collision):
+        self.game_object.destroy()
+
+
+def test_object_destroyed_by_its_collision_leaves_physics_in_the_same_step():
+    shell = make_trigger((100, 100))
+    shell.add_component(SelfDestructOnHit())
+    target = make_body((110, 100), mask=HITTABLE)
+    physics = make_physics(shell, target)
+
+    physics.step(STEP)
+
+    assert shell.is_destroyed and shell not in physics.objects

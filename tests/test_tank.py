@@ -3,60 +3,34 @@
 import pygame
 import pytest
 
+from combat_fakes import FakeResources, RecordingLauncher, fake_frames
+from components.ammunition_component import AmmunitionComponent
 from components.audio_component import AudioComponent
 from components.collider_component import ColliderComponent
 from components.dust_component import DustComponent
 from components.engine_sound_component import EngineSoundComponent
+from components.health_component import HealthComponent
 from components.rigid_body_component import RigidBodyComponent
 from components.sprite_component import SpriteComponent
 from components.tank_movement_component import TankMovementComponent
 from components.track_marks_component import TrackMarksComponent
+from components.muzzle_flash_component import MuzzleFlashComponent
+from components.team_component import TeamComponent
+from components.weapon_component import WeaponComponent
+from components.weapon_sound_component import WeaponSoundComponent
+from effects.effect_factory import EffectFactory
 from effects.ground_decals import GroundDecals
+from game_objects.projectile import Projectile
 from game_objects.tank_factory import TankFactory
 from input_system.actions import InputAction
 from input_system.player_input import PlayerInput
-from resources.asset_catalog import AnimationSheetId, SpriteId
+from physics.collision_layers import CollisionLayer
+from resources.asset_catalog import SpriteId
 from scenes.battle_scene import BattleScene
-from settings import BattleSettings, PlayerSettings, PositionSettings, TankSettings
+from settings import BattleSettings, CombatEffectsSettings, PlayerSettings, PositionSettings, TankSettings
 from ui.colors import BLACK
 
 SCREEN_SIZE = (1280, 720)
-SPRITE_SIZE = (256, 256)
-SMOKE_FRAME_WIDTH = 20
-SMOKE_GAP = 10
-SMOKE_FRAME_COUNT = 3
-
-
-def make_smoke_sheet():
-    """A sprite sheet with opaque frames separated by fully transparent columns."""
-    stride = SMOKE_FRAME_WIDTH + SMOKE_GAP
-    sheet = pygame.Surface((stride * SMOKE_FRAME_COUNT, SMOKE_FRAME_WIDTH), pygame.SRCALPHA)
-    for index in range(SMOKE_FRAME_COUNT):
-        sheet.fill((200, 200, 200, 255), pygame.Rect(index * stride, 0, SMOKE_FRAME_WIDTH, SMOKE_FRAME_WIDTH))
-    return sheet
-
-
-def make_image(image_id):
-    if image_id is AnimationSheetId.SMOKE_CLOUD:
-        return make_smoke_sheet()
-    image = pygame.Surface(SPRITE_SIZE, pygame.SRCALPHA)
-    image.fill((255, 0, 0) if image_id is SpriteId.RED_TANK else (0, 0, 255))
-    return image
-
-
-class FakeResources:
-    """Hands out one cached Surface per image id; there is no audio device in tests."""
-
-    def __init__(self):
-        self.images = {}
-
-    def get_image(self, image_id):
-        if image_id not in self.images:
-            self.images[image_id] = make_image(image_id)
-        return self.images[image_id]
-
-    def get_sound(self, sound_id):
-        raise AssertionError("no sound is played without a mixer")
 
 
 def player(player_id, sprite, x, y, direction):
@@ -68,11 +42,17 @@ def player(player_id, sprite, x, y, direction):
     )
 
 
-def make_factory(resources=None):
-    return TankFactory(TankSettings(), resources or FakeResources(), GroundDecals(SCREEN_SIZE))
+def make_factory(resources=None, launcher=None):
+    return TankFactory(
+        TankSettings(),
+        resources or FakeResources(),
+        GroundDecals(SCREEN_SIZE),
+        EffectFactory(CombatEffectsSettings(), fake_frames),
+        launcher or RecordingLauncher(),
+    )
 
 
-def test_tank_is_composed_of_physics_movement_effects_and_presentation():
+def test_tank_is_composed_of_physics_movement_combat_effects_and_presentation():
     tank = make_factory().create(player(7, SpriteId.BLUE_TANK, 10, 20, 180), PlayerInput(7))
 
     assert tank.player_id == 7
@@ -85,6 +65,12 @@ def test_tank_is_composed_of_physics_movement_effects_and_presentation():
         SpriteComponent,
         AudioComponent,
         EngineSoundComponent,
+        HealthComponent,
+        TeamComponent,
+        AmmunitionComponent,
+        WeaponComponent,
+        MuzzleFlashComponent,
+        WeaponSoundComponent,
     ):
         assert tank.has_component(component_type), component_type.__name__
 
@@ -136,6 +122,7 @@ def test_battle_creates_one_tank_per_configured_player():
     scene = entered_battle()
 
     assert [tank.player_id for tank in scene.tanks] == [1, 2]
+    assert all(tank in scene.physics.objects for tank in scene.tanks)
     assert [tuple(tank.transform.position) for tank in scene.tanks] == [(160, 360), (1120, 360)]
     assert [tank.transform.rotation for tank in scene.tanks] == [90, 270]
 
@@ -194,3 +181,47 @@ def test_leaving_battle_destroys_its_tanks():
 
     assert scene.tanks == ()
     assert all(tank.is_destroyed for tank in tanks)
+
+
+def test_tank_is_its_players_team_and_can_be_hit_by_projectiles():
+    tank = make_factory().create(player(2, SpriteId.RED_TANK, 0, 0, 0), PlayerInput(2))
+
+    assert tank.get_component(TeamComponent).team_id == 2
+    assert CollisionLayer.PROJECTILE in tank.get_component(ColliderComponent).mask
+
+
+def test_shoot_input_fires_through_the_factorys_launcher():
+    launcher = RecordingLauncher()
+    player_input = PlayerInput(1)
+    tank = make_factory(launcher=launcher).create(player(1, SpriteId.BLUE_TANK, 100, 100, 90), player_input)
+    player_input.apply({InputAction.SHOOT: 1.0})
+
+    tank.fixed_update(1 / 120)
+
+    (request,) = launcher.requests
+    assert request.owner is tank
+    assert request.direction_degrees == 90
+
+
+def projectiles_in(scene):
+    return [game_object for game_object in scene.game_objects if isinstance(game_object, Projectile)]
+
+
+def test_battle_projectiles_join_the_scene_and_physics_and_hit_the_enemy():
+    input_system = FakeInputSystem()
+    scene = entered_battle(input_system)
+    player_one, player_two = scene.tanks
+    input_system.player(1).apply({InputAction.SHOOT: 1.0})
+
+    scene.update(1 / 60)
+    (shell,) = projectiles_in(scene)
+    assert shell in scene.physics.objects and shell.owner is player_one
+
+    input_system.player(1).apply({InputAction.SHOOT: 0.0})
+    for _ in range(150):
+        scene.update(1 / 60)
+
+    health = player_two.get_component(HealthComponent)
+    assert health.current == health.maximum - TankSettings().weapon.projectile.damage
+    assert projectiles_in(scene) == []
+    assert shell not in scene.physics.objects

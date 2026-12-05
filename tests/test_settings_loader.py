@@ -217,6 +217,28 @@ def test_player_list_is_loaded_with_sprite_names_mapped_to_enum(tmp_path):
             {"tank": {"dust": {"opacity": 2}}}, "battle.tank.dust.opacity' must be <= 1", id="dust opacity above one"
         ),
         pytest.param(
+            {"tank": {"weapon": {"ammunition": {"maximum": 5, "initial": 6}}}},
+            "initial ammunition (6) exceeds the maximum (5)",
+            id="more initial ammunition than fits",
+        ),
+        pytest.param({"tank": {"weapon": {"cooldown": -1}}}, "battle.tank.weapon.cooldown' must be >= 0", id="negative cooldown"),
+        pytest.param(
+            {"tank": {"weapon": {"projectile": {"lifetime": 0}}}},
+            "battle.tank.weapon.projectile.lifetime' must be >=",
+            id="zero projectile lifetime",
+        ),
+        pytest.param({"tank": {"max_health": 0}}, "battle.tank.max_health' must be >= 1", id="zero health"),
+        pytest.param(
+            {"effects": {"target_hit": {"effects": ["FIREWORKS"], "sound": "EXPLOSION"}}},
+            "battle.effects.target_hit.effects[0]",
+            id="unknown effect",
+        ),
+        pytest.param(
+            {"effects": {"smoke": {"frame_duration": 0.5}}},
+            "Missing required setting(s) in 'battle.effects.smoke': sheet",
+            id="effect without sheet",
+        ),
+        pytest.param(
             {"tank": {"engine_sound": {"engine_sound": "HORN"}}},
             "battle.tank.engine_sound.engine_sound",
             id="unknown engine sound",
@@ -338,3 +360,16 @@ def test_physics_and_tank_sections_are_loaded(tmp_path):
     assert (loaded.tank.collider.offset.x, loaded.tank.collider.offset.y) == (1, -3)
     assert loaded.tank.collider.mask == (CollisionLayer.TANK, CollisionLayer.BOUNDARY)
     assert loaded.tank.movement.max_forward_speed == 250
+
+
+def test_combat_sections_are_loaded(tmp_path):
+    battle = {
+        "tank": {"max_health": 150, "weapon": {"cooldown": 0.2, "projectile": {"speed": 900, "sprite": "SHELL"}}},
+        "effects": {"explosion": {"sheet": "EXPLOSION", "size": 80}},
+    }
+
+    loaded = load_settings(write_settings(tmp_path, {"battle": battle})).battle
+
+    assert loaded.tank.max_health == 150
+    assert (loaded.tank.weapon.cooldown, loaded.tank.weapon.projectile.speed) == (0.2, 900)
+    assert loaded.effects.explosion.size == 80

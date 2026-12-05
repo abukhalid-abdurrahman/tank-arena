@@ -1,6 +1,9 @@
 """Builds Tank instances from configuration (Factory pattern)."""
 
-from effects.effect_images import make_track_stamp, scale_frames_to_largest, split_frames_by_gaps
+from combat.launch import ProjectileLauncher
+from effects.effect_factory import EffectFactory
+from effects.effect_id import EffectId
+from effects.effect_images import make_track_stamp, scale_frames_to_largest
 from effects.ground_decals import GroundDecals
 from game_objects.tank import Tank, TankVisuals
 from input_system.player_input import PlayerInput
@@ -25,16 +28,25 @@ class TankFactory:
     per frame.
     """
 
-    def __init__(self, settings: TankSettings, resources: ResourceManager, ground: GroundDecals) -> None:
+    def __init__(
+        self,
+        settings: TankSettings,
+        resources: ResourceManager,
+        ground: GroundDecals,
+        effects: EffectFactory,
+        launcher: ProjectileLauncher,
+    ) -> None:
         self._settings = settings
         self._resources = resources
         self._ground = ground
+        self._launcher = launcher
+        self._muzzle_flash = effects.clip(EffectId.MUZZLE_FLASH)
         track_marks, dust = settings.track_marks, settings.dust
         self._track_stamp = make_track_stamp(
             resources.get_image(TRACK_SPRITE), track_marks.width, track_marks.spacing, track_marks.opacity
         )
         self._dust_frames = tuple(
-            scale_frames_to_largest(split_frames_by_gaps(resources.get_image(DUST_SHEET)), dust.size, dust.opacity)
+            scale_frames_to_largest(resources.get_animation_frames(DUST_SHEET), dust.size, dust.opacity)
         )
 
     def create(self, player: PlayerSettings, player_input: PlayerInput) -> Tank:
@@ -43,6 +55,7 @@ class TankFactory:
             sprite=self._resources.get_image(player.tank_sprite),
             track_stamp=self._track_stamp,
             dust_frames=self._dust_frames,
+            muzzle_flash=self._muzzle_flash,
         )
         return Tank(
             player_id=player.player_id,
@@ -53,4 +66,5 @@ class TankFactory:
             player_input=player_input,
             sound_source=self._resources,
             ground=self._ground,
+            launcher=self._launcher,
         )

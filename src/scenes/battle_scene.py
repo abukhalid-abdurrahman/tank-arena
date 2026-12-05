@@ -1,16 +1,23 @@
 """Battle scene (Scene ID 1).
 
-Current state: both players drive their tanks around an empty arena. The
-tanks collide with each other and with the window edges, and leave track
-marks, dust and engine sound. Combat arrives in a later step.
+Current state: both players drive their tanks around an empty arena and
+shoot at each other. Tanks collide with each other and the window edges;
+shells damage the enemy tank. Round management (what happens at zero
+health) arrives in a later step.
 """
 
 from typing import Optional, Tuple
 
 import pygame
 
+from components.audio_component import AudioComponent
+from components.collider_component import ColliderComponent
+from effects.effect_factory import EffectFactory
 from effects.ground_decals import GroundDecals
+from effects.impact_effects import ImpactEffects
+from game_objects.game_object import GameObject
 from game_objects.game_object_collection import GameObjectCollection
+from game_objects.projectile_factory import ProjectileFactory
 from game_objects.tank import Tank
 from game_objects.tank_factory import TankFactory
 from input_system.input_system import InputSystem
@@ -25,21 +32,24 @@ from ui.colors import BLACK
 
 
 class BattleScene(Scene):
-    """Spawns the tanks and orchestrates simulation, effects and drawing each frame.
+    """Spawns the tanks, wires the battle's systems together and runs each frame.
 
     Frame order (input was already read by the InputSystem in the game loop):
 
     1. **Fixed steps** (0..N per frame, from the FixedTimestep accumulator):
-       game objects' ``fixed_update`` (movement turns input into velocity),
-       then ``PhysicsSystem.step`` (integration, collisions, world edges).
-    2. **Frame update** with the real frame time: effects and audio react
-       to the new positions and speeds.
+       game objects' ``fixed_update`` (movement sets velocities, weapons
+       fire, projectiles age), then ``PhysicsSystem.step`` (integration,
+       collisions, world edges, collision events -> hits and damage).
+    2. **Frame update** with the real frame time: effects, animations, audio.
     3. **Render**: ground marks first, then the objects on top.
 
-    The scene decides *what* exists and *when* each stage runs. *How*
-    tanks move, collide or make dust lives in components and the physics
-    system. The world bounds come from the size the scene is given, never
-    from a hard-coded window size.
+    The scene decides *what* exists and *when* each stage runs. Shooting,
+    ammunition, projectile flight, collisions, damage and effects all live
+    in components and systems. The scene only connects them:
+
+    * ``_spawn`` is the single way new objects (shells, explosions) enter
+      the battle: into the object collection and, if solid, into physics,
+    * the ProjectileFactory reports impacts to ImpactEffects.
     """
 
     def __init__(
@@ -67,18 +77,26 @@ class BattleScene(Scene):
         return tuple(game_object for game_object in self._game_objects if isinstance(game_object, Tank))
 
     @property
+    def game_objects(self) -> GameObjectCollection:
+        return self._game_objects
+
+    @property
     def physics(self) -> PhysicsSystem:
         return self._physics
 
     def on_enter(self) -> None:
-        factory = TankFactory(self._settings.tank, self._resources, self._ground)
+        effects = EffectFactory(self._settings.effects, self._resources.get_animation_frames)
+        # One scene-owned "speaker" plays sounds that belong to no surviving
+        # object (an impact outlives the shell that caused it).
+        arena_audio = self._spawn(GameObject()).add_component(AudioComponent(self._resources))
+        impact_effects = ImpactEffects(effects, self._settings.effects, self._spawn, arena_audio)
+        projectiles = ProjectileFactory(self._resources, self._spawn, on_impact=impact_effects)
+        tanks = TankFactory(self._settings.tank, self._resources, self._ground, effects, projectiles)
         for player in self._settings.players:
-            tank = factory.create(player, self._input_system.player(player.player_id))
-            self._game_objects.add(tank)
-            self._physics.add(tank)
+            self._spawn(tanks.create(player, self._input_system.player(player.player_id)))
 
     def on_exit(self) -> None:
-        # Destroying the tanks also stops their engine loops and drops them
+        # Destroying the objects also stops their engine loops and drops them
         # from the physics system on its next step.
         self._game_objects.destroy_all()
 
@@ -94,3 +112,9 @@ class BattleScene(Scene):
         surface.fill(BLACK)
         self._ground.render(surface)
         self._game_objects.render(surface)
+
+    def _spawn(self, game_object: GameObject) -> GameObject:
+        self._game_objects.add(game_object)
+        if game_object.has_component(ColliderComponent):
+            self._physics.add(game_object)
+        return game_object

@@ -29,6 +29,11 @@ Implemented so far:
   inertia, all configurable.
 - Movement effects: track marks on the ground, pooled dust particles and an
   engine sound that follows how hard the tank works.
+- Combat: both tanks shoot with the Shoot action. Shells fly through the
+  physics system, damage the enemy tank's health and never the shooter.
+  Finite ammunition, fire-rate cooldown, muzzle flash, impact sparks,
+  explosion, smoke, and firing and impact sounds. What happens at zero health
+  (rounds, scoring) is not implemented yet.
 
 ## Technology stack
 
@@ -52,10 +57,11 @@ tanks-arena/
 │   ├── resources/          # asset catalog, cache, resource manager, preloader, icon loader
 │   ├── scenes/             # Scene base class, SceneId, SceneManager, one file per scene
 │   ├── math_utils.py       # move_towards, sign
-│   ├── game_objects/       # GameObject, GameObjectCollection, Tank, TankFactory
-│   ├── components/         # transform, sprite, audio, rigid body, collider, tank movement, effects
+│   ├── game_objects/       # GameObject, GameObjectCollection, Tank, Projectile and their factories
+│   ├── components/         # transform, sprite, audio, physics, movement, combat and effect components
 │   ├── physics/            # shapes, SAT detection, response, layers, world bounds, fixed timestep, PhysicsSystem
-│   ├── effects/            # particle pool, ground decals, effect image preparation
+│   ├── combat/             # cooldown, muzzle pose, launch contract, impact event, damage eligibility
+│   ├── effects/            # animation clips/player, effect factory, impact effects, particles, ground decals
 │   ├── input_system/       # actions, axis math, devices, sources, PlayerInput, InputSystem
 │   └── ui/                 # colors, image scaling, text rendering, dots animation
 ├── tests/                  # pytest suite
@@ -125,7 +131,8 @@ Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
 |---------|---------|---------|
 | `collider.width` / `.height` | 56 / 66 | hull size in world pixels (independent of the sprite) |
 | `collider.offset` | `{x: 0, y: 2}` | hull center relative to the tank center, in tank-local axes |
-| `collider.layer` / `.mask` | `TANK` / `[TANK, OBSTACLE, BOUNDARY]` | what the tank is, what it collides with (`CollisionLayer` names) |
+| `collider.layer` / `.mask` | `TANK` / `[TANK, OBSTACLE, BOUNDARY, PROJECTILE]` | what the tank is, what it collides with (`CollisionLayer` names) |
+| `max_health` | 100 | hit points |
 | `movement.forward_acceleration` / `reverse_acceleration` | 240 / 170 | how quickly speed builds up |
 | `movement.max_forward_speed` / `max_reverse_speed` | 190 / 110 | top speeds |
 | `movement.brake_deceleration` | 520 | slowing down when input opposes motion |
@@ -141,6 +148,37 @@ Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
 | `engine_sound.engine_sound` / `tracks_sound` | `TANK_ENGINE` / `TANK_MOVEMENT` | `SoundId` names of the two loops |
 | `engine_sound.idle_volume` / `max_volume` / `tracks_max_volume` | 0.12 / 0.45 / 0.35 | loudness at rest and at full effort |
 | `engine_sound.volume_change_rate` | 1.5 | volume change per second (smooth swell and fade) |
+
+### Weapon (`battle.tank.weapon` section)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `cooldown` | 0.45 | seconds between shots; holding Shoot fires at this rate |
+| `muzzle_offset` | `{x: 0, y: -38}` | barrel tip relative to the tank center, in tank-local axes (negative y = forward) |
+| `fire_sound` | `TANK_SHOOTING` | `SoundId` played per successful shot |
+| `ammunition.maximum` / `initial` | 30 / 30 | finite supply; `initial` must not exceed `maximum` |
+| `projectile.speed` | 560 | px/s |
+| `projectile.damage` | 20 | health removed per hit |
+| `projectile.lifetime` | 2.5 | seconds before an unspent shell disappears (range = speed × lifetime) |
+| `projectile.sprite` / `length` | `SHELL` / 16 | `SpriteId` of the shell and its on-screen length in px |
+| `projectile.collider` | 5×12, `PROJECTILE` / `[TANK, OBSTACLE]` | shell hitbox and what it can hit |
+
+### Combat effects (`battle.effects` section)
+
+`muzzle_flash`, `bullet_impact`, `explosion` and `smoke` each describe one
+animation:
+
+| Setting | Meaning |
+|---------|---------|
+| `sheet` | `AnimationSheetId` name (required) |
+| `frame_duration` | seconds per frame; the effect lasts frames × duration |
+| `size` | size in px of the largest frame |
+| `opacity` | 0–1 |
+| `offset` | world-space shift from the spot that triggered it (smoke rises 6 px) |
+
+`target_hit` (a hit that dealt damage) and `obstacle_hit` (anything else)
+list which effects to spawn, drawn in order (`EffectId` names), and which
+`sound` to play.
 
 ### Input (`input` section)
 
@@ -194,6 +232,12 @@ adding one dataclass field there; the loader validates it automatically.
   (256×256) image.
 - A missing or corrupt asset raises `AssetLoadError` with the file path. The
   test suite also checks that every cataloged file exists.
+- **Animation atlas** (`src/resources/animation_atlas.py`): the animation
+  sheets are hand-drawn strips with uneven frames (two rows for the
+  explosion, scattered sparks for the impact), so each sheet's frame
+  rectangles, facing direction and anchor are declared as data.
+  `ResourceManager.get_animation_frames` slices a sheet once and caches the
+  frames. A test checks that every rectangle lies inside its real image.
 
 ## Scene management
 
@@ -226,8 +270,9 @@ adding one dataclass field there; the loader validates it automatically.
   no component keeps its own copy of position or rotation.
 - **Component lifecycle**: `on_attach` → `fixed_update` (per physics step)
   / `update` / `render` (per frame) while active → `on_destroy`.
-  `on_active_changed` fires when the object is paused or resumed. Every hook
-  is optional.
+  `on_active_changed` fires when the object is paused or resumed, and
+  `on_collision` when the PhysicsSystem reports a contact. Every hook is
+  optional.
 - **`SpriteComponent`** draws the shared, cached image scaled and rotated by
   the transform, centered on the position, so the sprite turns around its
   center. The transformed copy is cached until the transform changes.
@@ -240,6 +285,10 @@ adding one dataclass field there; the loader validates it automatically.
 - **`TankMovementComponent`** turns `MOVE` / `ROTATE` into velocity with
   inertia. **`TrackMarksComponent`**, **`DustComponent`** and
   **`EngineSoundComponent`** react to the resulting motion.
+- Combat components (see *Combat system*): `HealthComponent`,
+  `TeamComponent`, `AmmunitionComponent`, `WeaponComponent`,
+  `ProjectileComponent`, `LifetimeComponent`, `MuzzleFlashComponent`,
+  `WeaponSoundComponent`, `AnimationComponent`.
 - **`Tank`** derives from `GameObject` and only declares its composition and
   owner (`player_id`). `TankFactory` builds tanks from `PlayerSettings` and
   prepares the shared effect images once, so the Tank class contains no
@@ -320,6 +369,59 @@ BattleScene.update(dt)
 - **Fixed timestep**: physics always advances in equal steps, so motion and
   collisions are identical at 30 or 240 FPS, and a long frame cannot make a
   tank tunnel through another.
+- **Triggers and collision events**: a collider created with
+  `is_trigger=True` is detected and reported but never pushed apart. After
+  each step, every contact is sent to both objects as a `CollisionEvent`
+  (other object, normal, depth, estimated contact point) through
+  `Component.on_collision`. Physics reports *who touched whom*; components
+  decide what it means. Objects destroyed by a collision leave the
+  simulation in the same step.
+
+## Combat system
+
+```
+PlayerInput.SHOOT held
+   ▼
+WeaponComponent (fixed step)  ── enabled? ammo? cooldown ready?
+   │  muzzle_pose(transform, offset)        → position + direction
+   │  ProjectileLauncher.launch(request)    → ProjectileFactory → Projectile → scene spawn (objects + physics)
+   │  ammunition.consume(); cooldown.start()
+   └─ Shot event → MuzzleFlashComponent, WeaponSoundComponent
+
+PhysicsSystem.step → shell's trigger collider touches something → ProjectileComponent.on_collision
+   │  owner?             → ignored (the shell passes through its shooter)
+   │  can_damage(...)?   → target's HealthComponent.take_damage
+   │  shell stops and is destroyed
+   └─ ProjectileImpact event → ImpactEffects → explosion / sparks / smoke + sound
+```
+
+- **Separate responsibilities**: firing rules (`WeaponComponent`), supply
+  (`AmmunitionComponent`), timing (`Cooldown`), aim (`muzzle_pose`),
+  creation (`ProjectileFactory`), flight (`RigidBodyComponent` moved by the
+  PhysicsSystem), expiry (`LifetimeComponent`), hits (`ProjectileComponent`),
+  damage (`HealthComponent`), feedback (effects and sound components).
+- **No device or scene knowledge**: the weapon asks `PlayerInput` for the
+  logical Shoot action and hands projectiles to an injected launcher.
+  `try_fire()` is public, so a future AI turret can shoot without input.
+- **Holding Shoot** fires at the cooldown rate. The weapon runs in fixed
+  steps, so the fire rate is exact at any frame rate.
+- **Ownership and friendly fire**: each projectile keeps its owner and the
+  owner's team. Physical collision (layers and masks) and damage
+  eligibility (`combat/targeting.py`) are separate decisions. A shell
+  ignores its owner, damages an object with health on another team, and
+  stops harmlessly on anything else (walls, teammates). For two players each
+  player is their own team.
+- **Walls**: any collider on the `OBSTACLE` layer stops shells (there are no
+  walls in the arena yet; the tests use a static wall fixture).
+- **Health** only counts hit points and publishes `HealthChanged` events.
+  It neither knows about projectiles nor destroys its owner. What zero
+  health means belongs to the future round logic.
+- **Effects**: `EffectFactory` prepares one `AnimationClip` per effect at
+  battle start. Impact effects are short-lived GameObjects whose
+  `AnimationComponent` destroys them when the clip ends. The muzzle flash is
+  drawn by a component on the tank, so it stays on the barrel while the tank
+  moves. Sounds use `AudioComponent`: the tank's own for firing, and a
+  scene-owned "arena speaker" for impacts, which outlive their shell.
 
 ## Tank movement and effects
 
@@ -375,3 +477,17 @@ BattleScene.update(dt)
 - **All-pairs collision checks.** O(n²) is negligible for two tanks and a few
   obstacles. A spatial grid would only be worth it once measurements show
   a need.
+- **Collision events instead of game rules in physics.** The PhysicsSystem
+  notifies objects through `on_collision`; damage rules live in combat code.
+- **Projectiles are trigger colliders.** They report hits without shoving
+  tanks, and move by the same physics integration as everything else.
+- **Observer for combat feedback.** The weapon publishes `Shot`, projectiles
+  publish `ProjectileImpact`, and health publishes `HealthChanged`. Visual
+  and audio effects subscribe, so combat logic never draws or plays sounds.
+- **Explicit dependencies for the muzzle flash and weapon sound.** They get the
+  weapon in their constructor, so they are subscribed from the first shot.
+- **Declared atlas instead of guessing frames.** Uneven sprite sheets cannot
+  be sliced reliably by searching for transparent gaps.
+- **No object pooling for projectiles and effects (yet).** A few objects per
+  second do not justify it. Creation goes through factories, so a pool can
+  be added there without changing callers.

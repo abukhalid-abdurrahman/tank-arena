@@ -8,6 +8,14 @@ from settings.game_settings import (
     PlayerSettings,
     PositionSettings,
 )
+from settings.combat_settings import (
+    AmmunitionSettings,
+    CombatEffectsSettings,
+    EffectSettings,
+    ImpactSettings,
+    ProjectileSettings,
+    WeaponSettings,
+)
 from settings.input_settings import (
     ControllerBindingSettings,
     ControllerResponseSettings,
@@ -27,6 +35,12 @@ from settings.tank_settings import (
 from settings.settings_loader import SettingsError, load_settings
 
 __all__ = [
+    "AmmunitionSettings",
+    "CombatEffectsSettings",
+    "EffectSettings",
+    "ImpactSettings",
+    "ProjectileSettings",
+    "WeaponSettings",
     "BattleSettings",
     "ColliderSettings",
     "ControllerBindingSettings",

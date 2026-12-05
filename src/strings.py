@@ -60,3 +60,11 @@ INPUT_WRONG_ACTION_TYPE = "{action} is a {actual} action, not a {expected} actio
 
 # --- Physics -----------------------------------------------------------------
 MASS_NOT_POSITIVE = "Mass must be positive, got {mass}."
+
+# --- Combat ------------------------------------------------------------------
+AMMUNITION_INITIAL_ABOVE_MAXIMUM = "initial ammunition ({initial}) exceeds the maximum ({maximum})"
+AMMUNITION_INVALID = "Ammunition needs maximum >= 1 and 0 <= initial <= maximum, got initial {initial}, maximum {maximum}."
+HEALTH_NOT_POSITIVE = "Maximum health must be positive, got {maximum}."
+DAMAGE_NEGATIVE = "Damage cannot be negative, got {amount}."
+DURATION_NEGATIVE = "Duration cannot be negative, got {duration}."
+ANIMATION_WITHOUT_FRAMES = "An animation needs at least one frame."

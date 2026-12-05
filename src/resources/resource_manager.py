@@ -15,11 +15,17 @@ from typing import Tuple
 import pygame
 
 import strings
+from resources.animation_atlas import layout_for
 from resources.asset_cache import AssetCache
-from resources.asset_catalog import FontId, ImageAsset, MusicId, SoundId
+from resources.asset_catalog import AnimationSheetId, FontId, ImageAsset, MusicId, SoundId
 from resources.errors import AssetLoadError
 
 FontKey = Tuple[FontId, int]
+AnimationFrames = Tuple[pygame.Surface, ...]
+
+# Pixels at or below this alpha count as empty when trimming frames
+# (anti-aliased fringes of sprite sheets are not fully transparent).
+OPAQUE_ALPHA_THRESHOLD = 20
 
 
 class ResourceManager:
@@ -30,6 +36,7 @@ class ResourceManager:
         self._images: AssetCache[ImageAsset, pygame.Surface] = AssetCache(self._load_image)
         self._sounds: AssetCache[SoundId, pygame.mixer.Sound] = AssetCache(self._load_sound)
         self._fonts: AssetCache[FontKey, pygame.font.Font] = AssetCache(self._load_font)
+        self._animations: AssetCache[AnimationSheetId, AnimationFrames] = AssetCache(self._slice_animation)
 
     def get_image(self, image_id: ImageAsset) -> pygame.Surface:
         """Return the image converted to the display's pixel format.
@@ -37,6 +44,14 @@ class ResourceManager:
         Requires the display to be initialized (see ``_load_image``).
         """
         return self._images.get(image_id)
+
+    def get_animation_frames(self, sheet_id: AnimationSheetId) -> AnimationFrames:
+        """Return the frames of an animation sheet, sliced once using its atlas layout.
+
+        Frames are independent copies, cut from the cached sheet, so effects
+        can scale them without touching the original image.
+        """
+        return self._animations.get(sheet_id)
 
     def get_sound(self, sound_id: SoundId) -> pygame.mixer.Sound:
         """Return a decoded sound effect. Requires an initialized mixer."""
@@ -57,6 +72,7 @@ class ResourceManager:
 
     def release_all(self) -> None:
         """Release every cached asset, e.g. on shutdown."""
+        self._animations.clear()
         self._images.clear()
         self._sounds.clear()
         self._fonts.clear()
@@ -77,6 +93,10 @@ class ResourceManager:
         except pygame.error as error:
             raise AssetLoadError(strings.ASSET_DECODE_FAILED.format(path=path, reason=error)) from error
 
+    def _slice_animation(self, sheet_id: AnimationSheetId) -> AnimationFrames:
+        sheet = self.get_image(sheet_id)
+        return tuple(_trimmed(sheet.subsurface(pygame.Rect(rect))) for rect in layout_for(sheet_id).frames)
+
     def _load_sound(self, sound_id: SoundId) -> pygame.mixer.Sound:
         path = self._resolve(sound_id.value)
         try:
@@ -91,3 +111,8 @@ class ResourceManager:
             return pygame.font.Font(str(path), size)
         except (pygame.error, OSError) as error:
             raise AssetLoadError(strings.ASSET_DECODE_FAILED.format(path=path, reason=error)) from error
+
+
+def _trimmed(region: pygame.Surface) -> pygame.Surface:
+    """Copy of ``region`` cropped to its visible pixels."""
+    return region.subsurface(region.get_bounding_rect(OPAQUE_ALPHA_THRESHOLD)).copy()

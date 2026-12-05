@@ -9,7 +9,8 @@ from pygame.math import Vector2
 from components.collider_component import ColliderComponent
 from components.rigid_body_component import RigidBodyComponent
 from game_objects.game_object import GameObject
-from physics.collision_detection import Contact, detect_polygon_collision
+from physics.collision_detection import Contact, contact_point, detect_polygon_collision
+from physics.collision_event import CollisionEvent
 from physics.collision_response import remove_velocity_into, resolve_contact
 from physics.world_bounds import WorldBounds
 
@@ -21,6 +22,7 @@ class Collision:
     first: GameObject
     second: GameObject
     contact: Contact
+    point: Vector2
 
 
 class PhysicsSystem:
@@ -37,7 +39,13 @@ class PhysicsSystem:
        then push dynamic bodies back inside the world bounds. Repeating
        lets chains settle: a tank pushed into another tank that is
        pressed against the window edge. Bounds run last in each pass, so
-       the final result is always inside the world.
+       the final result is always inside the world. Pairs involving a
+       *trigger* collider are reported but never pushed apart.
+    3. **Notify**: every pair found in the first pass is sent to both
+       objects (``GameObject.handle_collision`` -> ``Component.on_collision``).
+       Physics only says *who touched whom*; what that means (damage, a
+       pickup, a sound) is decided by the objects' own components. That
+       keeps game rules out of this class (Observer pattern).
 
     Pairs are checked all-against-all (O(n^2)). With two tanks and a
     handful of future obstacles that costs nothing. A spatial grid
@@ -70,7 +78,7 @@ class PhysicsSystem:
     def step(self, dt: float) -> None:
         # Destroyed objects leave the simulation automatically. Whoever
         # destroys a tank does not need to know physics exists.
-        self._objects = [game_object for game_object in self._objects if not game_object.is_destroyed]
+        self._purge_destroyed()
         active_objects = [game_object for game_object in self._objects if game_object.is_active]
 
         # A disabled collider still moves, it just stops colliding (e.g. a ghost power-up).
@@ -88,6 +96,18 @@ class PhysicsSystem:
                 collisions = resolved
             self._resolve_bounds(participants)
         self._collisions = tuple(collisions)
+        self._notify(self._collisions)
+        # Objects destroyed by a collision (a shell that hit) leave right away,
+        # so nothing outside sees a dead object still registered.
+        self._purge_destroyed()
+
+    @property
+    def objects(self) -> Tuple[GameObject, ...]:
+        """Every object currently registered in the simulation."""
+        return tuple(self._objects)
+
+    def _purge_destroyed(self) -> None:
+        self._objects = [game_object for game_object in self._objects if not game_object.is_destroyed]
 
     @staticmethod
     def _integrate(game_object: GameObject, dt: float) -> None:
@@ -113,9 +133,24 @@ class PhysicsSystem:
             contact = detect_polygon_collision(first_collider.world_polygon(), second_collider.world_polygon())
             if contact is None:
                 continue
-            resolve_contact(first, second, contact, self._restitution)
-            resolved.append(Collision(first, second, contact))
+            if not (first_collider.is_trigger or second_collider.is_trigger):
+                resolve_contact(first, second, contact, self._restitution)
+            point = contact_point(first_collider.world_polygon(), second_collider.world_polygon())
+            resolved.append(Collision(first, second, contact, point))
         return resolved
+
+    @staticmethod
+    def _notify(collisions: Tuple[Collision, ...]) -> None:
+        for collision in collisions:
+            first, second, contact = collision.first, collision.second, collision.contact
+            # A handler may destroy its object (a shell that hit a tank). The
+            # contact that caused it is still reported to both sides, but a
+            # destroyed object takes part in no further contacts this step,
+            # so one shell overlapping two tanks hits only one of them.
+            if first.is_destroyed or second.is_destroyed:
+                continue
+            first.handle_collision(CollisionEvent(second, contact.normal, contact.depth, collision.point))
+            second.handle_collision(CollisionEvent(first, -contact.normal, contact.depth, collision.point))
 
     def _resolve_bounds(self, participants: List[GameObject]) -> None:
         if self._bounds is None:
