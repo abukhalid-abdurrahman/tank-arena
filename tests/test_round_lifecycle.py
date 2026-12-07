@@ -146,3 +146,13 @@ def test_zero_durations_still_pass_through_every_phase():
 
     assert entered == [RoundPhase.COUNTDOWN, RoundPhase.PLAYING, RoundPhase.ENDING, RoundPhase.FINISHED]
     assert stage.calls == ["prepare", "start", "stop"]
+
+
+def test_the_round_clock_keeps_running_while_playing():
+    # Presentation reads it (the "FIGHT!" message); PLAYING itself has no time limit.
+    round_lifecycle, _ = playing_round()
+
+    run(round_lifecycle, 2.0)
+
+    assert round_lifecycle.phase is RoundPhase.PLAYING
+    assert round_lifecycle.time_in_phase == pytest.approx(2.0)

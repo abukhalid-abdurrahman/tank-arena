@@ -41,6 +41,7 @@ class SceneManager:
         self._scene_factories: Dict[SceneId, SceneFactory] = dict(scene_factories)
         self._music = music
         self._current_scene = initial_scene
+        self._is_shut_down = False
         self._enter_current_scene()
 
     @property
@@ -65,6 +66,18 @@ class SceneManager:
         if self._music is not None:
             self._music.play_music(self._current_scene.music)
         self._current_scene.on_enter()
+
+    def shutdown(self) -> None:
+        """Exit the active scene for good, when the application quits.
+
+        The scene's ``on_exit`` is where it releases what it holds (input
+        subscriptions, game objects and their sound loops), so quitting
+        runs the same cleanup as switching scenes. Calling it twice does
+        nothing the second time.
+        """
+        if not self._is_shut_down:
+            self._is_shut_down = True
+            self._current_scene.on_exit()
 
     def handle_event(self, event: pygame.event.Event) -> None:
         self._current_scene.handle_event(event)

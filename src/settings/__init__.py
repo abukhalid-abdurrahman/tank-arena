@@ -42,6 +42,7 @@ from settings.tank_settings import (
     TankSettings,
     TrackMarkSettings,
 )
+from settings.ui_settings import HudSettings, MenuSettings, UiSettings
 from settings.settings_loader import SettingsError, load_settings
 
 __all__ = [
@@ -82,5 +83,8 @@ __all__ = [
     "RoundSettings",
     "SettingsError",
     "TankSettings",
+    "HudSettings",
+    "MenuSettings",
+    "UiSettings",
     "load_settings",
 ]

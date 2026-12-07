@@ -1,4 +1,4 @@
-"""The match: start delay, five rounds with transitions, scores, the final result and a rematch."""
+"""The match: the match countdown, five rounds with transitions, scores, the final result and a restart."""
 
 import pytest
 
@@ -238,16 +238,10 @@ def test_the_round_count_comes_from_configuration():
     assert match.manager.phase is MatchPhase.FINISHED and match.manager.result.winner == 2
 
 
-# --- Rematch ----------------------------------------------------------------------------
+# --- Restart ----------------------------------------------------------------------------
 
 
-def test_a_rematch_resets_scores_and_rounds_and_starts_again_with_the_match_countdown():
-    match = Match()
-    match.play_match(1, 1, 1, 1, 1)
-
-    match.manager.rematch()
-
-    manager = match.manager
+def assert_back_at_the_start(manager):
     assert manager.phase is MatchPhase.PREPARING
     assert (manager.scores, manager.completed_rounds, manager.result, manager.current_round) == (
         {1: 0, 2: 0},
@@ -255,15 +249,52 @@ def test_a_rematch_resets_scores_and_rounds_and_starts_again_with_the_match_coun
         None,
         None,
     )
+
+
+def test_a_restart_after_the_match_resets_scores_and_rounds_and_uses_the_match_countdown_again():
+    match = Match()
+    match.play_match(1, 1, 1, 1, 1)
+
+    match.manager.restart()
+
+    assert_back_at_the_start(match.manager)
     match.run(2 * FRAME)
-    assert manager.current_round.number == 1 and manager.current_round.phase is RoundPhase.COUNTDOWN
-    assert manager.current_round.time_left_in_phase == MATCH.start_countdown
+    assert match.manager.current_round.number == 1 and match.manager.current_round.phase is RoundPhase.COUNTDOWN
+    assert match.manager.current_round.time_left_in_phase == MATCH.start_countdown
 
 
-def test_a_rematch_is_only_possible_once_the_match_is_finished():
+def test_a_restart_in_the_middle_of_a_fight_stops_it_and_starts_over_from_round_one():
     match = Match()
     match.play_round(1)
+    match.run_until(lambda: match.manager.is_combat_active)
+    calls_before = len(match.stage.calls)
 
-    with pytest.raises(PhaseTransitionError):
-        match.manager.rematch()
-    assert match.manager.scores == {1: 1, 2: 0}
+    match.manager.restart()
+
+    assert match.stage.calls[calls_before:] == ["stop"]
+    assert_back_at_the_start(match.manager)
+    assert not match.manager.is_combat_active
+
+
+@pytest.mark.parametrize("moment", ["just started", "counting down", "showing a result"])
+def test_a_match_can_be_restarted_at_any_moment(moment):
+    match = Match()
+    if moment == "counting down":
+        match.run(2 * FRAME)
+    elif moment == "showing a result":
+        match.play_round(2)
+
+    match.manager.restart()
+
+    assert_back_at_the_start(match.manager)
+
+
+def test_eliminations_from_the_abandoned_round_do_not_count_in_the_new_match():
+    match = Match()
+    match.run_until(lambda: match.manager.is_combat_active)
+    match.manager.restart()
+
+    match.manager.eliminate(2)
+    match.play_round(1)
+
+    assert match.manager.scores == {1: 1, 2: 0} and match.manager.completed_rounds == 1

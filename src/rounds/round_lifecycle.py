@@ -140,6 +140,9 @@ class RoundLifecycle:
             self._stage.prepare_round()
             return self._enter(RoundPhase.COUNTDOWN)
         if phase is RoundPhase.PLAYING:
+            # PLAYING has no time limit; updating the machine only keeps its
+            # clock (``time_in_phase``) running, e.g. for the "FIGHT!" message.
+            self._machine.update(delta_time)
             return self._enter(RoundPhase.ENDING) if self._referee.resolve() is not None else None
         entered = self._machine.update(delta_time)
         if entered is not None:

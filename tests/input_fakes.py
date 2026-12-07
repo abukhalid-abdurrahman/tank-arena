@@ -1,6 +1,16 @@
 """Fake devices and input system for tests: no pygame window or controller required."""
 
+import dataclasses
+
+import pygame
+
+from input_system.dualsense_layout import DualSenseAxis
+from input_system.input_factory import build_input_system
 from input_system.player_input import PlayerInput
+from settings import InputDeviceType, InputSettings
+from settings.input_settings import DEFAULT_INPUT_PLAYERS
+
+KEYBOARD, CONTROLLER = InputDeviceType.KEYBOARD, InputDeviceType.CONTROLLER
 
 # Arbitrary fake key codes; tests resolve key names through KEY_CODES.
 KEY_CODES = {name: code for code, name in enumerate(
@@ -96,3 +106,42 @@ class FakeInputSystem:
 
     def player(self, player_id):
         return self.players.setdefault(player_id, PlayerInput(player_id))
+
+
+class InputRig:
+    """An InputSystem wired to a fake keyboard and fake joystick port."""
+
+    def __init__(self, devices=(KEYBOARD, KEYBOARD), players=DEFAULT_INPUT_PLAYERS):
+        configured = tuple(
+            dataclasses.replace(player, device=device, controller_slot=slot)
+            for slot, (player, device) in enumerate(zip(players, devices))
+        )
+        self.keyboard = FakeKeyboard()
+        self.port = FakeJoystickPort()
+        self.system = build_input_system(
+            InputSettings(players=configured),
+            key_code_resolver=resolve_key,
+            key_state_provider=self.keyboard.state,
+            open_joystick=self.port.open,
+        )
+        self.events = {player.player_id: [] for player in configured}
+        for player_id, events in self.events.items():
+            self.system.player(player_id).subscribe(events.append)
+
+    def plug_controller(self, device_index, instance_id):
+        joystick = self.port.plug(device_index, FakeJoystick(instance_id))
+        self.system.handle_event(pygame.event.Event(pygame.JOYDEVICEADDED, device_index=device_index))
+        return joystick
+
+    def unplug_controller(self, instance_id):
+        self.system.handle_event(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
+
+    def frame(self):
+        self.system.update()
+
+    def player(self, player_id):
+        return self.system.player(player_id)
+
+
+def push_stick_up(joystick):
+    joystick.raw_axes[DualSenseAxis.LEFT_STICK_Y.value] = -1.0

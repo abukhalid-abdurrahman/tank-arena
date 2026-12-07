@@ -14,8 +14,11 @@ Implemented so far:
 - Centralized, cached asset loading through an asset catalog.
 - Loading screen with a time-based `Loading...` animation, per-frame time-sliced
   asset preloading and a configurable minimum display duration.
-- Scene management: Main Menu (ID 0, background only) and Battle (ID 1).
-  `STARTUP_SCENE` in `src/main.py` chooses which one follows loading.
+- Scene management: Main Menu (ID 0) and Battle (ID 1). The game opens on
+  the main menu after loading (`STARTUP_SCENE` in `src/main.py`).
+- Main menu: background art, logo, `START GAME`, `SETTINGS` (music volume,
+  effects volume, sound on/off, live for the session) and `EXIT`. Both
+  players navigate it with keyboard or DualSense.
 - GameObject / Component architecture: `TransformComponent`,
   `SpriteComponent`, `AudioComponent`.
 - Two configurable player tanks (Player 1 blue, Player 2 red), placed at the
@@ -49,11 +52,18 @@ Implemented so far:
   countdown and a victory or draw jingle, and the next round resets tanks,
   shells, bonuses, crates and track marks while the walls stay. After the
   fifth round the match is over (most points wins, equal points is a draw):
-  the final result and score stay on screen, are logged, and nothing
-  restarts. There is no menu, rematch or results screen yet.
-- Pause: `Escape` (Player 1), `P` (Player 2) or OPTIONS on a controller
-  freezes the countdown, the fight or the round result, and the same key
-  resumes exactly where it stopped. The match end cannot be paused.
+  the final result and score stay on screen and are logged; after a short
+  delay Fire continues to the main menu.
+- HUD: a strip along the top with each player's health bar (current/max,
+  low-health colour, `DESTROYED`), ammunition (`EMPTY` when out), active
+  bonuses with their remaining seconds, `ROUND x/5` and both scores. Each
+  flow state declares which parts it shows. `FIGHT!` flashes when a round
+  starts.
+- Pause menu: `Escape` (Player 1), `P` (Player 2) or OPTIONS on a controller
+  freezes the countdown, the fight or the round result and opens a menu
+  owned by the player who paused: `RESUME` (same key also resumes exactly
+  where it stopped), `RESTART` (a new match from round 1 with the long
+  countdown), `MAIN MENU` and `EXIT`. The match end cannot be paused.
 - Bonuses: health, speed, shield and weapon (ammunition) pickups appear at
   random free spots during a round, are collected by driving over them and
   expire if nobody takes them. Speed and shield are timed effects; a shield
@@ -78,6 +88,7 @@ tanks-arena/
 │   └── levels/             # arena layouts (ASCII grid, spawn points, ground)
 ├── src/
 │   ├── main.py             # entry point and game loop
+│   ├── application.py      # ApplicationLifetime: the single "please quit" path
 │   ├── paths.py            # project-relative filesystem locations
 │   ├── strings.py          # UI text and message templates
 │   ├── window.py           # window creation
@@ -92,13 +103,14 @@ tanks-arena/
 │   ├── combat/             # cooldown, muzzle pose, launch contract, impact event, damage eligibility
 │   ├── state_machines/     # generic Countdown, PhaseMachine and GameStateMachine (no game knowledge)
 │   ├── rounds/             # RoundReferee, RoundLifecycle, Scoreboard, MatchManager
-│   ├── battle/             # Battlefield: the live world of a match and its reset between rounds
+│   ├── battle/             # Battlefield (the live world of a match, reset between rounds), PlayerStatus read model
 │   ├── arena/              # LevelDefinition, wall autotiling and merging, obstacles, ground, Arena
 │   ├── bonuses/            # BonusType, Bonus entity, BonusEffects (rules), BonusFactory, BonusSpawner
 │   ├── status/             # Stat, StatusEffect: timed stat multipliers (speed boost, shield)
 │   ├── effects/            # animation clips/player, effect factory, combat effects, particles, ground decals
 │   ├── input_system/       # actions, axis math, devices, sources, PlayerInput, InputSystem
-│   └── ui/                 # colors, image scaling, text rendering, dots animation, round result banner, center text
+│   └── ui/                 # HUD, menus (pure Menu logic, MenuView, main menu, pause menu), menu input translation,
+│                           # text cache, colors, image scaling, dots animation, round result banner, center text
 ├── tests/                  # pytest suite
 └── tools/game_audio_generator/   # standalone tool that synthesized the game's sounds
 ```
@@ -348,6 +360,41 @@ share a slot; both are reported at startup.
 To give Player 2 a DualSense, set `"device": "CONTROLLER"` for player 2. For
 two controllers, set both players to `CONTROLLER` with slots 0 and 1.
 
+In menus the same actions are read as menu commands, so menus work with any
+binding and any device:
+
+| Action | Menu command |
+|--------|--------------|
+| `MOVE` forward / backward (stick, D-pad, `w`/`s`, `up`/`down`) | select previous / next button |
+| `ROTATE` right / left | change the selected value (settings page) |
+| `SHOOT` | confirm the selected button |
+| `PAUSE` | back (settings → main page, pause menu → resume) |
+
+A held direction moves the selection once; it re-arms only after the stick
+returns near the center.
+
+### UI (`ui` section)
+
+Presentation only: nothing here changes gameplay. Sizes are in pixels,
+durations in seconds.
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `ui.hud.margin` / `padding` | 4 / 6 | gap from the screen edge / inside a panel |
+| `ui.hud.panel_height` | 36 | height of the top HUD strip |
+| `ui.hud.player_panel_width` / `match_panel_width` | 400 / 200 | panel widths (must fit the screen width together) |
+| `ui.hud.font_size` / `small_font_size` | 12 / 8 | HUD text sizes |
+| `ui.hud.health_bar_width` / `health_bar_height` | 150 / 16 | health bar size |
+| `ui.hud.low_health_fraction` | 0.3 | 0–1; at or below it the bar turns to the warning colour |
+| `ui.hud.icon_size` | 24 | ammunition and bonus icons |
+| `ui.hud.fight_message_duration` | 0.8 | how long `FIGHT!` stays after the countdown |
+| `ui.menu.title_font_size` / `button_font_size` / `hint_font_size` | 32 / 16 / 10 | menu text sizes |
+| `ui.menu.button_width` / `button_height` / `button_spacing` | 360 / 44 / 12 | button column geometry |
+| `ui.menu.logo_size` | 140 | main menu logo size |
+| `ui.menu.navigate_sound` / `confirm_sound` / `back_sound` | `MENU_NAVIGATION` / `BUTTON_SELECTION` / `MENU_NAVIGATION` | `SoundId` names |
+| `ui.menu.volume_step` | 0.1 | volume change per left/right press on the settings page |
+| `ui.menu.match_end_continue_delay` | 1.5 | Fire is ignored this long after the match ends, so the result is seen |
+
 `min_loading_duration` keeps the loading screen visible at least that long
 after start; it never delays the loading work itself.
 
@@ -394,8 +441,13 @@ adding one dataclass field there; the loader validates it automatically.
 - `SceneManager` owns the active scene and performs every switch: exit the
   old scene, build a fresh one from its registered factory, enter it.
 - Scene factories are registered in `main.py`. `STARTUP_SCENE` there decides
-  where the loading screen leads; change it to `SceneId.MAIN_MENU` when the
-  menu is ready.
+  where the loading screen leads (the main menu).
+- **One way to quit.** `ApplicationLifetime` (`src/application.py`) owns the
+  "keep running" flag. The window's close button and both `EXIT` buttons call
+  its `request_quit`; scenes receive that callable, not the lifetime. After the
+  loop, `main.py` runs `SceneManager.shutdown()` (the active scene's `on_exit`:
+  input listeners, sound loops, battle objects), releases cached resources and
+  quits pygame, so every exit path cleans up the same way.
 - **Music is declared per scene** (`music = MusicId.BACKGROUND`; `None` means
   silence). The SceneManager applies it on every switch. Asking for the
   track that is already playing changes nothing, so menu → battle keeps the
@@ -710,7 +762,7 @@ reaches into a lower one's details.
 
 | Domain | Owner | States | Changes on |
 |--------|-------|--------|------------|
-| Application | `SceneManager` | Loading → Battle (Main Menu exists, not wired) | a scene returning a `SceneId` |
+| Application | `SceneManager` (+ `ApplicationLifetime`) | Loading → Main Menu ⇄ Battle | a scene returning a `SceneId`; `request_quit` |
 | Game flow | `GameStateMachine` in `BattleScene` | Countdown, Battle, Round End, Match End, Paused | the match's phases, the Pause action |
 | Match | `MatchManager` | INITIALIZING, PREPARING, IN_PROGRESS, FINISHED | time, the last round finishing |
 | Round | `RoundLifecycle` | PREPARING, COUNTDOWN, PLAYING, ENDING, FINISHED | time, the referee's verdict |
@@ -743,32 +795,47 @@ COUNTDOWN ──(countdown over)──▶ BATTLE ──(round decided)──▶ 
 | `COUNTDOWN` | animations only (no physics, tanks locked) | the arena and the seconds left | yes |
 | `BATTLE` | full simulation | the arena | yes |
 | `ROUND_END` | full simulation (explosion plays out, tanks locked) | the round result banner | yes |
-| `MATCH_END` | full simulation (effects finish) | the final result and score; logged once | no |
-| `PAUSED` | nothing: no physics, timers, bonuses or countdowns | the frozen frame and `PAUSED` | resumes |
+| `MATCH_END` | full simulation (effects finish) | the final result and score; logged once; Fire continues to the main menu after `ui.menu.match_end_continue_delay` | no |
+| `PAUSED` | nothing: no physics, timers, bonuses or countdowns | the frozen frame and the pause menu | resumes |
+
+Each state also declares which HUD sections it shows (`hud_sections`, a
+`HudSection` flag): everything during Countdown and Battle, the match panel
+and health during Round End, only the match panel at Match End. Draw
+order is world → the state's overlay (countdown, banner) → HUD; Paused draws
+the frozen state, then the pause menu on top.
 
 - **Valid transitions are a table** (`BATTLE_STATE_TRANSITIONS`). Anything
   else raises `PhaseTransitionError` before the old state is exited.
-  `MATCH_END → COUNTDOWN` exists only for a future rematch.
+  `MATCH_END` has no exits: the match is over, and leaving it means leaving
+  the battle scene. `PAUSED → COUNTDOWN` is how Restart resumes: the match
+  restarts (`MatchManager.restart`), so the state Paused returns to is
+  derived from the fresh round 1.
 - **The flow follows the match, it does not duplicate it.** Every flow state
   except Paused is derived from the match and round phases
   (`flow_state_for`), so the two can never disagree. Only Pause is a flow
   state of its own; it remembers which state it froze.
-- **Transitions happen at safe points.** A command (the Pause action) is
-  queued and applied at the start of the next update; a state's own switch
+- **Transitions happen at safe points.** A command (a player's menu
+  command, `PlayerCommand(player_id, MenuCommand)`) is queued and applied at the start of the next update; a state's own switch
   is applied right after its update. Only the first request of a frame
-  counts, so both players pressing Pause together pauses once. No state is
+  counts, so both players pressing Pause together pauses once, and the
+  pause menu belongs to that first player. No state is
   switched in the middle of another state's update or render.
 - **Lifecycle**: `exit` runs before the next state's `enter`, each exactly
   once. Pause pauses sound effects on `enter` and resumes them on `exit`;
   leaving the scene shuts the machine down, so a paused game never leaves
   sounds frozen. The scene unsubscribes its input listener on exit.
+- **One press, one meaning.** While paused, input goes to the pause menu
+  only (gameplay is not updated). When Paused exits, and when a battle
+  starts, `PlayerInput.suppress_held_buttons()` makes buttons still held
+  from the menu read as released until they are let go, so the Fire press
+  that chose `RESUME` or `START GAME` does not also fire a shell.
 
 ## Match and rounds
 
 ```
 Match:  INITIALIZING ─start()─▶ PREPARING ─(next update: round 1)─▶ IN_PROGRESS ─(last round finished)─▶ FINISHED
                                                                         │  ▲                              │
-                                                 round FINISHED ─(result_duration)─▶ next round      rematch() (not wired)
+                                                 round FINISHED ─(result_duration)─▶ next round   restart() (from any phase)
 Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(start_countdown for round 1, else countdown_duration)─▶ PLAYING
         PLAYING ─(referee: one or no player left, judged once per frame)─▶ ENDING ─(ending_duration)─▶ FINISHED
 ```
@@ -779,7 +846,7 @@ Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(sta
 | `RoundReferee` | who is still in the round; declares the outcome once | tanks, time |
 | `RoundLifecycle` | one round's phases; tells the stage when to reset, start and stop combat | tanks, scores |
 | `Scoreboard` | points per player (`points_per_round_win` per win), read-only view, final result | rounds, time |
-| `MatchManager` | round count, which countdown a round gets, transition delay, scoring, final result, rematch | tanks, physics, drawing |
+| `MatchManager` | round count, which countdown a round gets, transition delay, scoring, final result, restart | tanks, physics, drawing |
 | `Battlefield` (`RoundStage`) | *how* to reset the world, switch combat on and off, and advance it (`simulate` / `animate`) | rounds, scores |
 | Flow states | which world update runs this frame, what is drawn on top, pause | match rules |
 | `BattleScene` | builds all of the above, forwards eliminations and the Pause action | match rules, flow rules |
@@ -787,7 +854,7 @@ Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(sta
 - **Explicit states, one source of truth.** Each phase is an enum member
   and every legal move is listed in a transition table: `PhaseMachine.enter`
   raises `PhaseTransitionError` for anything else (starting a match twice,
-  a rematch before the match ended). FINISHED rounds have no way out, so a
+  a round started twice). FINISHED rounds have no way out, so a
   round is scored exactly once. "Can players fight?" is
   `MatchManager.is_combat_active`: the match is IN_PROGRESS and its round is
   PLAYING. Entering PLAYING calls `start_combat`, entering ENDING calls
@@ -821,8 +888,14 @@ Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(sta
   follow. At the match end `RoundResultBanner.show_final` adds the final
   score. The banner's "next round in" line uses
   `MatchManager.time_until_next_round` and is left out after the last round.
-- **Rematch**: `MatchManager.rematch()` (only from FINISHED) resets scores
-  and rounds and starts again with the match-start countdown. Nothing calls it yet.
+- **Restart**: `MatchManager.restart()` (the pause menu's `RESTART`) stops
+  combat if it is running, resets scores and rounds and starts again from
+  round 1 with the match-start countdown. The match transition table allows
+  PREPARING, IN_PROGRESS and FINISHED → INITIALIZING for it. The scene is
+  not rebuilt; round 1's `prepare_round` cleans the world as usual.
+- **The PLAYING phase keeps a clock** (`time_in_phase`) though it has no
+  countdown, so presentation can time things from the start of the fight
+  (`FIGHT!`).
 
 ## Bonuses
 
@@ -1040,3 +1113,36 @@ Arena (one per match, built by the Battlefield)
 - **No object pooling for projectiles and effects (yet).** A few objects per
   second do not justify it. Creation goes through factories, so a pool can
   be added there without changing callers.
+- **The UI reads, it never writes.** The HUD draws `PlayerStatus` snapshots
+  (`Battlefield.player_statuses()`: frozen dataclasses of plain values) and a
+  `MatchInfo` built from `MatchManager`. It cannot change a tank or a score,
+  and its tests need no tanks at all. Menus do not act either: they return a
+  request (`MainMenuRequest`, `PauseChoice`) and the scene or flow state
+  carries it out through the existing systems (`MatchManager.restart`,
+  `SceneId`, `request_quit`).
+- **View model apart from drawing.** `player_view`, `match_texts` and
+  `hud_layout` are pure functions (what to show, where); `Hud.render` only
+  draws their results. The rules ("low health", "EMPTY", seconds left) are
+  tested without a surface.
+- **HUD sections as a flag per flow state.** Each state lists what it shows
+  (`HudSection.MATCH | HudSection.HEALTH`) instead of the HUD asking which
+  state is active, so a new state cannot be forgotten in a HUD `if` chain.
+- **Menu logic without pygame.** `Menu` holds items, the selection and the
+  wrap-around and returns a response for each `MenuCommand`. The main menu,
+  its settings page and the pause menu reuse it, with `MenuView` drawing any
+  of them. A general widget toolkit (containers, focus trees, mouse) was not
+  needed for three button columns.
+- **Menu commands are translated from existing actions.** Menus read the
+  players' own `MOVE`, `ROTATE`, `SHOOT` and `PAUSE` through
+  `MenuInputTranslator`, so every binding and both devices work in menus
+  with no second keymap. Axes are edge-triggered with hysteresis, so a held
+  stick moves once.
+- **One owner per pause.** The first player to press Pause in a frame owns
+  the pause menu; the other player's commands are ignored until it closes.
+  Two players steering one cursor would fight each other.
+- **Held buttons are suppressed across UI → gameplay hand-overs** rather than
+  giving gameplay a "menu was just used" flag: the input layer already knows
+  which buttons are physically held.
+- **Text is cached, bounded.** `TextCache` keeps rendered strings (at most
+  256), so a HUD that redraws the same numbers every frame renders each
+  string once.

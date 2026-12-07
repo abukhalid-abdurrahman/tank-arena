@@ -1,5 +1,7 @@
 import pytest
 
+from application import ApplicationLifetime
+
 from audio_fakes import make_mixer
 from resources.asset_catalog import MusicId
 from scenes.loading_scene import LoadingScene
@@ -163,3 +165,23 @@ def test_switching_to_a_silent_scene_fades_the_music_out():
 )
 def test_scenes_declare_their_music(scene_class, expected):
     assert scene_class.music is expected
+
+
+def test_shutdown_exits_the_active_scene_once():
+    journal = []
+    manager = make_manager(journal)
+
+    manager.shutdown()
+    manager.shutdown()
+
+    assert journal == ["enter loading", "exit loading"]
+
+
+def test_the_application_lifetime_runs_until_quit_is_requested():
+    lifetime = ApplicationLifetime()
+    assert lifetime.is_running
+
+    lifetime.request_quit()
+    lifetime.request_quit()
+
+    assert not lifetime.is_running

@@ -127,3 +127,30 @@ def test_players_have_independent_state_and_listeners():
     assert first.is_pressed(SHOOT) and not second.is_pressed(SHOOT)
     assert [event.player_id for event in first_events] == [1]
     assert second_events == []
+
+
+# --- A press used by a menu does not also act in the game ---------------------------
+
+
+def test_a_suppressed_button_reads_released_until_it_is_let_go():
+    player = PlayerInput(1)
+    player.apply({SHOOT: 1.0})
+
+    player.suppress_held_buttons()
+    player.apply({SHOOT: 1.0})
+    held_after_suppressing = player.is_pressed(SHOOT)
+    player.apply({})
+    player.apply({SHOOT: 1.0})
+
+    assert held_after_suppressing is False
+    assert player.is_pressed(SHOOT)  # pressed again: works as usual
+
+
+def test_suppressing_affects_only_buttons_held_at_that_moment():
+    player = PlayerInput(1)
+    player.apply({MOVE: 1.0})
+
+    player.suppress_held_buttons()
+    player.apply({MOVE: 1.0, SHOOT: 1.0})
+
+    assert player.is_pressed(SHOOT) and player.get_axis(MOVE) == 1.0

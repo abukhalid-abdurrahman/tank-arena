@@ -40,7 +40,7 @@ from resources.asset_catalog import MusicId, SpriteId
 from arena.level_definition import SpawnPoint
 from arena_fixtures import OPEN_LEVEL, make_level
 from scenes.battle_scene import BattleScene
-from settings import BattleSettings, CombatEffectsSettings, PlayerSettings, TankSettings
+from settings import BattleSettings, CombatEffectsSettings, PlayerSettings, TankSettings, UiSettings
 from ui.colors import BLACK
 
 SCREEN_SIZE = (1280, 720)
@@ -120,7 +120,14 @@ def entered_battle(input_system=None, settings=None, level=OPEN_LEVEL):
     """A Battle scene whose first round's fight has just started (no start delay, no countdown)."""
     mixer, _ = make_mixer()
     scene = BattleScene(
-        FakeResources(), settings or quick_battle_settings(), input_system or FakeInputSystem(), SCREEN_SIZE, mixer, level
+        FakeResources(),
+        settings or quick_battle_settings(),
+        input_system or FakeInputSystem(),
+        SCREEN_SIZE,
+        mixer,
+        level,
+        UiSettings(),
+        quit_game=lambda: None,
     )
     scene.on_enter()
     while not scene.match.is_combat_active:
@@ -178,7 +185,7 @@ def test_battle_renders_both_tanks_on_the_arena_floor():
     # Smoothscale resamples pixels, so compare the dominant channel, not exact values.
     blue_tank_pixel = surface.get_at((160, 360))
     red_tank_pixel = surface.get_at((1120, 360))
-    floor_pixel = surface.get_at((640, 360))
+    floor_pixel = surface.get_at((640, 560))  # off-center: "FIGHT!" is shown in the middle at first
     assert blue_tank_pixel.b > max(blue_tank_pixel.r, blue_tank_pixel.g)
     assert red_tank_pixel.r > max(red_tank_pixel.g, red_tank_pixel.b)
     assert floor_pixel.g > max(floor_pixel.r, floor_pixel.b)

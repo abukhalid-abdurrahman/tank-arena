@@ -35,6 +35,25 @@ class StatusEffect:
     multipliers: Mapping[Stat, float] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class StatusEffectTimer:
+    """A read-only snapshot of one active effect: which one, and how long it still lasts.
+
+    Handed out to presentation (the HUD) instead of the component's own
+    bookkeeping, so a reader can show the effect but never extend, shorten
+    or remove it.
+    """
+
+    effect_id: StatusEffectId
+    remaining: float
+    duration: float
+
+    @property
+    def fraction_left(self) -> float:
+        """Share of the duration still to run, from 1.0 (just collected) to 0.0 (expiring)."""
+        return self.remaining / self.duration
+
+
 class StatSource(Protocol):
     """Anything that can tell a component how much a stat is currently scaled.
 

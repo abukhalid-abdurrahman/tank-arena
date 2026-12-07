@@ -33,8 +33,12 @@ class GameState(ABC, Generic[StateId]):
     def exit(self) -> None:
         """Called when the state stops being active: undo whatever ``enter`` set up."""
 
-    def handle_command(self, command: Enum) -> Optional[StateId]:
-        """React to a command (e.g. "toggle pause"); return the state to switch to, or None."""
+    def handle_command(self, command: object) -> Optional[StateId]:
+        """React to a command (e.g. "pause", a menu choice); return the state to switch to, or None.
+
+        A command is any value the game defines (an enum, a small dataclass
+        carrying the player who gave it); the machine only passes it on.
+        """
         return None
 
     def update(self, delta_time: float) -> Optional[StateId]:
@@ -89,7 +93,7 @@ class GameStateMachine(Generic[StateId]):
     def current(self) -> GameState[StateId]:
         return self._states[self._phases.phase]
 
-    def handle_command(self, command: Enum) -> None:
+    def handle_command(self, command: object) -> None:
         """Pass a command to the active state; a resulting switch waits for the next ``update``."""
         if self._running:
             self._request(self.current.handle_command(command))

@@ -1,16 +1,17 @@
 """Battle scene (Scene ID 1).
 
-Current state: a full match is played automatically. Each round resets
-the arena (tanks at their spawn points, crates restored) and counts down
-(longer before the first round), then both players drive and shoot until
-one tank (or both, in the same frame) is destroyed. The result is shown,
-the winner scores, and the next round follows. After the configured
-number of rounds the final result is shown and nothing restarts. Either
-player can pause and resume at any time before the match is over.
+A full match: each round resets the arena (tanks at their spawn points,
+crates restored) and counts down (longer before the first round), then
+both players drive and shoot until one tank (or both, in the same frame)
+is destroyed. The result is shown, the winner scores, and the next round
+follows. A HUD shows health, ammunition, bonuses, round and score
+throughout. After the last round the final result stays until a player
+continues to the main menu. Either player can open the pause menu
+(Resume, Restart, Main Menu, Exit) at any time before the match is over.
 """
 
 import random
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
 import pygame
 
@@ -18,31 +19,35 @@ import strings
 from arena.level_definition import LevelDefinition
 from audio.audio_mixer import AudioMixer
 from battle.battlefield import Battlefield
-from input_system.actions import InputAction, InputEvent, InputEventType
+from input_system.actions import InputEvent
 from input_system.input_system import InputSystem
-from resources.asset_catalog import MusicId
+from resources.asset_catalog import FontId, MusicId
 from resources.resource_manager import ResourceManager
 from rounds.match_manager import MatchManager
 from rounds.round_referee import RoundOutcome
 from scenes.battle_states import (
     BATTLE_FLOW_NAME,
     BATTLE_STATE_TRANSITIONS,
-    BattleCommand,
     BattleContext,
     BattlePlayState,
     BattleStateId,
     CountdownState,
     MatchEndState,
     PausedState,
+    PlayerCommand,
     RoundEndState,
     flow_state_for,
 )
 from scenes.scene import Scene
 from scenes.scene_id import SceneId
-from settings import BattleSettings
+from settings import BattleSettings, UiSettings
 from state_machines.game_state_machine import GameStateMachine
 from ui.center_text import CenterText
+from ui.hud import Hud
+from ui.menu_input import MenuInputTranslator
+from ui.pause_menu import PauseMenu
 from ui.round_result_banner import RoundResultBanner
+from ui.text_cache import TextCache
 
 
 class BattleScene(Scene):
@@ -62,11 +67,15 @@ class BattleScene(Scene):
       effects) and how to reset it between rounds,
     * ``MatchManager``: the rules (rounds, countdowns, scores, result). It
       drives the Battlefield through the small ``RoundStage`` interface,
-    * the flow states: orchestration, drawing on top, accepting pause,
-    * ``RoundResultBanner`` and ``CenterText``: minimal presentation.
+    * the flow states: orchestration, which UI is shown, which input counts,
+    * the UI (``Hud``, ``PauseMenu``, ``RoundResultBanner``, ``CenterText``):
+      presentation only; it reads the systems above and returns choices.
 
     The scene builds them, forwards a destroyed tank from the world to the
-    match, turns the players' PAUSE action into a command, and cleans up.
+    match, turns the players' input events into menu commands for the
+    flow, and cleans up. It also owns the scene's one way out: a state may
+    ask to leave (``leave_battle``) and the scene answers from ``update``,
+    the moment the SceneManager expects a switch.
     """
 
     music = MusicId.BACKGROUND
@@ -79,10 +88,14 @@ class BattleScene(Scene):
         screen_size: Tuple[int, int],
         audio: AudioMixer,
         level: LevelDefinition,
+        ui_settings: UiSettings,
+        quit_game: Callable[[], None],
         rng: Optional[random.Random] = None,
     ) -> None:
         self._resources = resources
         self._settings = settings
+        self._ui_settings = ui_settings
+        self._quit_game = quit_game
         self._input_system = input_system
         self._screen_size = screen_size
         self._audio = audio
@@ -93,6 +106,9 @@ class BattleScene(Scene):
         self._match: Optional[MatchManager] = None
         self._flow: Optional[GameStateMachine[BattleStateId]] = None
         self._result_banner: Optional[RoundResultBanner] = None
+        self._context: Optional[BattleContext] = None
+        self._menu_input = MenuInputTranslator()
+        self._next_scene: Optional[SceneId] = None
 
     @property
     def battlefield(self) -> Battlefield:
@@ -111,6 +127,13 @@ class BattleScene(Scene):
         if self._flow is None:
             raise RuntimeError(strings.SCENE_NOT_ENTERED.format(part="game flow"))
         return self._flow
+
+    @property
+    def context(self) -> BattleContext:
+        """What the flow states share, UI included (the HUD, the pause menu)."""
+        if self._context is None:
+            raise RuntimeError(strings.SCENE_NOT_ENTERED.format(part="battle context"))
+        return self._context
 
     @property
     def state(self) -> BattleStateId:
@@ -138,8 +161,20 @@ class BattleScene(Scene):
         )
         # The arena is ready (built and its spawn points checked): the match may begin.
         self._match.start()
-        context = BattleContext(
-            self._battlefield, self._match, self._audio, self._result_banner, CenterText(self._resources, self._screen_size)
+        ui = self._ui_settings
+        self._context = context = BattleContext(
+            battlefield=self._battlefield,
+            match=self._match,
+            audio=self._audio,
+            ui=ui,
+            hud=Hud(self._resources, self._screen_size, ui.hud),
+            result_banner=self._result_banner,
+            center_text=CenterText(self._resources, self._screen_size),
+            hint_text=TextCache(self._resources.get_font(FontId.PRESS_START_2P, ui.menu.hint_font_size)),
+            pause_menu=PauseMenu(self._resources, self._screen_size, ui.menu, self._audio.play),
+            leave_battle=self._leave,
+            quit_game=self._quit_game,
+            release_held_buttons=self._release_held_buttons,
         )
         self._flow = GameStateMachine(
             BATTLE_FLOW_NAME,
@@ -155,6 +190,8 @@ class BattleScene(Scene):
         )
         for player in settings.players:
             self._input_system.player(player.player_id).subscribe(self._on_player_input)
+        # The Fire press that chose "Start Game" must not count as a shot.
+        self._release_held_buttons()
 
     def on_exit(self) -> None:
         # Unsubscribe first, so no input can reach a scene that is being torn down.
@@ -166,6 +203,8 @@ class BattleScene(Scene):
             self._battlefield.destroy_all()
 
     def update(self, delta_time: float) -> Optional[SceneId]:
+        if self._next_scene is not None:
+            return self._next_scene  # leave before anything else moves
         self.flow.update(delta_time)
         return None
 
@@ -174,9 +213,22 @@ class BattleScene(Scene):
 
     def _on_player_input(self, event: InputEvent) -> None:
         # Arrives during InputSystem.update, before this frame's scene update;
-        # the flow applies the resulting switch at the start of that update.
-        if event.action is InputAction.PAUSE and event.event_type is InputEventType.PRESSED:
-            self.flow.handle_command(BattleCommand.TOGGLE_PAUSE)
+        # the flow applies a resulting switch at the start of that update.
+        # Every event becomes a menu command, and the active state decides
+        # whether it means anything: in Battle only Pause does, in the pause
+        # menu only its owner's commands do. Driving and shooting never come
+        # through here; tanks read their own PlayerInput.
+        command = self._menu_input.translate(event)
+        if command is not None:
+            self.flow.handle_command(PlayerCommand(event.player_id, command))
+
+    def _leave(self, scene_id: SceneId) -> None:
+        if self._next_scene is None:
+            self._next_scene = scene_id
+
+    def _release_held_buttons(self) -> None:
+        for player in self._settings.players:
+            self._input_system.player(player.player_id).suppress_held_buttons()
 
     def _on_player_eliminated(self, player_id: int) -> None:
         if self._match is not None:

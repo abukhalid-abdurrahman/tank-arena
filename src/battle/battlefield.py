@@ -9,6 +9,7 @@ from pygame.math import Vector2
 from arena.arena import Arena, SpawnPose
 from arena.level_definition import LevelDefinition
 from audio.audio_mixer import AudioMixer
+from battle.player_status import PlayerStatus, read_player_status
 from bonuses.bonus_effects import BonusEffects
 from bonuses.bonus_factory import BonusFactory
 from bonuses.bonus_spawner import BonusSpawner
@@ -156,6 +157,13 @@ class Battlefield:
     @property
     def arena(self) -> Arena:
         return self._arena
+
+    def player_statuses(self) -> Tuple[PlayerStatus, ...]:
+        """Every player's tank as read-only values, in the configured player order (for the HUD)."""
+        tanks = {tank.player_id: tank for tank in self.tanks}
+        return tuple(
+            read_player_status(player.player_id, tanks.get(player.player_id)) for player in self._settings.players
+        )
 
     @property
     def bonus_spawner(self) -> Optional[BonusSpawner]:

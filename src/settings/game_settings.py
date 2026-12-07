@@ -30,6 +30,7 @@ from settings.physics_settings import PhysicsSettings
 from settings.round_settings import MatchSettings, RoundSettings
 from settings.schema import bounded
 from settings.tank_settings import TankSettings
+from settings.ui_settings import UiSettings
 
 # Smallest window the UI is designed to fit into.
 MIN_WINDOW_WIDTH = 640
@@ -119,6 +120,7 @@ class GameSettings:
     battle: BattleSettings = field(default_factory=BattleSettings)
     input: InputSettings = field(default_factory=InputSettings)
     audio: AudioSettings = field(default_factory=AudioSettings)
+    ui: UiSettings = field(default_factory=UiSettings)
 
     def __post_init__(self) -> None:
         # Every tank needs someone to drive it: each battle player must have

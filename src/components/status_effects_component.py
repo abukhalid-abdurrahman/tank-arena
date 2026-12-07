@@ -1,12 +1,12 @@
 """Timed status effects on one object, such as a speed boost or a shield."""
 
 from dataclasses import dataclass
-from typing import Dict
+from typing import Dict, Tuple
 
 import strings
 from components.component import Component
 from math_utils import TIME_EPSILON
-from status.status_effect import NEUTRAL_MULTIPLIER, Stat, StatusEffect, StatusEffectId
+from status.status_effect import NEUTRAL_MULTIPLIER, Stat, StatusEffect, StatusEffectId, StatusEffectTimer
 
 
 @dataclass
@@ -55,6 +55,13 @@ class StatusEffectsComponent(Component):
         """Seconds left on an effect; 0 if it is not active."""
         active = self._active.get(effect_id)
         return active.remaining if active is not None else 0.0
+
+    def timers(self) -> Tuple[StatusEffectTimer, ...]:
+        """Every active effect with its remaining time, oldest first; a snapshot, safe to keep."""
+        return tuple(
+            StatusEffectTimer(effect_id, active.remaining, active.effect.duration)
+            for effect_id, active in self._active.items()
+        )
 
     def multiplier(self, stat: Stat) -> float:
         """Product of every active effect's multiplier for ``stat`` (1.0 when none applies)."""

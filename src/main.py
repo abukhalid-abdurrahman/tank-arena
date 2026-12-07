@@ -18,6 +18,10 @@ Startup order matters, and each step depends on the previous one:
 events, hands them to the ``InputSystem``, the mute hotkey and the
 ``SceneManager``, and forwards time and drawing to the ``SceneManager``. It
 never looks at a key or button itself.
+
+Quitting has one path, ``ApplicationLifetime``: closing the window and a
+menu's Exit both request it, and the loop then shuts down in order (the
+active scene's cleanup, assets released, pygame closed).
 """
 
 import logging
@@ -28,6 +32,7 @@ from typing import Protocol, Sequence, Tuple
 import pygame
 
 import strings
+from application import ApplicationLifetime
 from audio.audio_mixer import AudioMixer
 from audio.mute_hotkey import MuteHotkey
 from arena.level_definition import LevelDefinition, load_level
@@ -51,9 +56,8 @@ EXIT_SUCCESS = 0
 EXIT_FAILURE = 1
 MILLISECONDS_PER_SECOND = 1000.0
 
-# Scene shown after loading. Temporarily Battle; switch to SceneId.MAIN_MENU
-# once the main menu is implemented. The loading scene itself needs no change.
-STARTUP_SCENE = SceneId.BATTLE
+# Scene shown after loading. The loading scene itself does not know it.
+STARTUP_SCENE = SceneId.MAIN_MENU
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +76,16 @@ def run(settings: GameSettings, level: LevelDefinition) -> None:
             settings.audio, resources, resources.get_music_path, enabled=pygame.mixer.get_init() is not None
         )
         mute_hotkey = MuteHotkey(audio, _resolve_mute_key(settings.audio.mute_key))
-        scene_manager = _build_scene_manager(settings, level, resources, input_system, audio, screen.get_size())
-        _run_game_loop(settings, (input_system, mute_hotkey, scene_manager), input_system, scene_manager, screen)
+        lifetime = ApplicationLifetime()
+        scene_manager = _build_scene_manager(
+            settings, level, resources, input_system, audio, screen.get_size(), lifetime
+        )
+        _run_game_loop(
+            settings, (input_system, mute_hotkey, scene_manager), input_system, scene_manager, screen, lifetime
+        )
+        # Orderly shutdown: the active scene releases its objects, input
+        # subscriptions and sound loops before the assets and pygame go.
+        scene_manager.shutdown()
         resources.release_all()
     finally:
         # Always shut pygame down, even when loading fails, so the window
@@ -88,11 +100,32 @@ def _build_scene_manager(
     input_system: InputSystem,
     audio: AudioMixer,
     screen_size: Tuple[int, int],
+    lifetime: ApplicationLifetime,
 ) -> SceneManager:
     """Register the scene factories (Scene ID and how to build that scene) and start with loading."""
+    player_ids = [player.player_id for player in settings.battle.players]
     scene_factories = {
-        SceneId.MAIN_MENU: partial(MainMenuScene, resources, screen_size),
-        SceneId.BATTLE: partial(BattleScene, resources, settings.battle, input_system, screen_size, audio, level),
+        SceneId.MAIN_MENU: partial(
+            MainMenuScene,
+            resources,
+            screen_size,
+            settings.ui.menu,
+            input_system,
+            player_ids,
+            audio,
+            lifetime.request_quit,
+        ),
+        SceneId.BATTLE: partial(
+            BattleScene,
+            resources,
+            settings.battle,
+            input_system,
+            screen_size,
+            audio,
+            level,
+            settings.ui,
+            lifetime.request_quit,
+        ),
     }
     loading_scene = LoadingScene(
         resources=resources,
@@ -128,19 +161,19 @@ def _run_game_loop(
     input_system: InputSystem,
     scene_manager: SceneManager,
     screen: pygame.Surface,
+    lifetime: ApplicationLifetime,
 ) -> None:
     clock = pygame.time.Clock()
     delta_time = 0.0
-    running = True
 
-    while running:
+    while lifetime.is_running:
         # Draining the queue every frame keeps the OS seeing the window as
         # responsive, and keeps pygame's keyboard state current for polling.
         for event in pygame.event.get():
             # Closing the window is an application-level concern, handled
             # the same way in every scene.
             if event.type == pygame.QUIT:
-                running = False
+                lifetime.request_quit()
             else:
                 for handler in event_handlers:
                     handler.handle_event(event)

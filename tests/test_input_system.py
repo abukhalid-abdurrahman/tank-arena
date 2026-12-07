@@ -5,54 +5,15 @@ import dataclasses
 import pygame
 import pytest
 
-from input_fakes import FakeJoystick, FakeJoystickPort, FakeKeyboard, resolve_key
+from input_fakes import InputRig, push_stick_up
 from input_system.actions import InputAction, InputEventType
 from input_system.dualsense_layout import DualSenseAxis, DualSenseButton
-from input_system.input_factory import InputConfigurationError, build_input_system
-from settings import InputDeviceType, InputSettings, KeyBindingSettings
+from input_system.input_factory import InputConfigurationError
+from settings import InputDeviceType, KeyBindingSettings
 from settings.input_settings import DEFAULT_INPUT_PLAYERS
 
 MOVE, ROTATE, SHOOT = InputAction.MOVE, InputAction.ROTATE, InputAction.SHOOT
 KEYBOARD, CONTROLLER = InputDeviceType.KEYBOARD, InputDeviceType.CONTROLLER
-
-
-class InputRig:
-    """An InputSystem wired to a fake keyboard and fake joystick port."""
-
-    def __init__(self, devices=(KEYBOARD, KEYBOARD), players=DEFAULT_INPUT_PLAYERS):
-        configured = tuple(
-            dataclasses.replace(player, device=device, controller_slot=slot)
-            for slot, (player, device) in enumerate(zip(players, devices))
-        )
-        self.keyboard = FakeKeyboard()
-        self.port = FakeJoystickPort()
-        self.system = build_input_system(
-            InputSettings(players=configured),
-            key_code_resolver=resolve_key,
-            key_state_provider=self.keyboard.state,
-            open_joystick=self.port.open,
-        )
-        self.events = {player.player_id: [] for player in configured}
-        for player_id, events in self.events.items():
-            self.system.player(player_id).subscribe(events.append)
-
-    def plug_controller(self, device_index, instance_id):
-        joystick = self.port.plug(device_index, FakeJoystick(instance_id))
-        self.system.handle_event(pygame.event.Event(pygame.JOYDEVICEADDED, device_index=device_index))
-        return joystick
-
-    def unplug_controller(self, instance_id):
-        self.system.handle_event(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
-
-    def frame(self):
-        self.system.update()
-
-    def player(self, player_id):
-        return self.system.player(player_id)
-
-
-def push_stick_up(joystick):
-    joystick.raw_axes[DualSenseAxis.LEFT_STICK_Y.value] = -1.0
 
 
 def test_both_players_share_the_keyboard_simultaneously():

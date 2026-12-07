@@ -9,7 +9,7 @@ from game_objects.projectile import Projectile
 from input_fakes import FakeInputSystem
 from input_system.actions import InputAction
 from scenes.battle_scene import BattleScene
-from settings import BattleSettings, MatchSettings, RoundSettings
+from settings import BattleSettings, MatchSettings, RoundSettings, UiSettings
 
 SCREEN_SIZE = (1280, 720)
 FRAME = 1 / 60
@@ -27,12 +27,22 @@ def quick_battle_settings(**overrides) -> BattleSettings:
 class Battle:
     """A BattleScene and its fakes. By default it is entered and played until the first round's fight starts."""
 
-    def __init__(self, settings=None, level=OPEN_LEVEL, seed=4, enter=True, fight=True):
+    def __init__(self, settings=None, level=OPEN_LEVEL, seed=4, enter=True, fight=True, ui=None):
         self.settings = settings or quick_battle_settings()
         self.input = FakeInputSystem()
         self.mixer, self.backend = make_mixer()
+        self.resources = FakeResources()
+        self.quit_requests = 0
         self.scene = BattleScene(
-            FakeResources(), self.settings, self.input, SCREEN_SIZE, self.mixer, level, rng=random.Random(seed)
+            self.resources,
+            self.settings,
+            self.input,
+            SCREEN_SIZE,
+            self.mixer,
+            level,
+            ui or UiSettings(),
+            quit_game=self._record_quit,
+            rng=random.Random(seed),
         )
         if enter:
             self.scene.on_enter()
@@ -87,8 +97,20 @@ class Battle:
 
     def toggle_pause(self, player_id=1):
         """Tap the player's PAUSE action; the switch happens at the start of the next update."""
-        self.press(player_id, PAUSE=1.0)
-        self.press(player_id, PAUSE=0.0)
+        self.tap(player_id, "PAUSE")
+
+    def tap(self, player_id, action):
+        """Press and release a button action, e.g. ``tap(1, "SHOOT")`` to confirm in a menu."""
+        self.press(player_id, **{action: 1.0})
+        self.press(player_id, **{action: 0.0})
+
+    def navigate(self, player_id, direction):
+        """Push and release the MOVE axis: +1 is Up, -1 is Down in a menu."""
+        self.press(player_id, MOVE=float(direction))
+        self.press(player_id, MOVE=0.0)
+
+    def _record_quit(self):
+        self.quit_requests += 1
 
     def fire(self, *player_ids):
         """Tap Shoot for one frame: at most one shell per player."""

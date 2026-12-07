@@ -95,3 +95,42 @@ def test_a_paused_owner_does_not_use_up_its_effects():
 def test_an_effect_needs_a_positive_duration(duration):
     with pytest.raises(ValueError, match="Duration must be positive"):
         attached_status().apply(StatusEffect(StatusEffectId.SHIELD, duration=duration))
+
+
+def test_timers_report_each_active_effect_with_its_remaining_time_oldest_first():
+    status = attached_status()
+    status.apply(BOOST)
+    status.apply(SHIELD)
+
+    advance(status, 0.5)
+
+    assert [(timer.effect_id, timer.duration) for timer in status.timers()] == [
+        (StatusEffectId.SPEED_BOOST, 2.0),
+        (StatusEffectId.SHIELD, 1.0),
+    ]
+    assert [timer.remaining for timer in status.timers()] == pytest.approx([1.5, 0.5])
+    assert status.timers()[0].fraction_left == pytest.approx(0.75)
+
+
+def test_a_refreshed_effect_keeps_its_place_and_an_expired_one_leaves_the_timers():
+    status = attached_status()
+    status.apply(BOOST)
+    status.apply(SHIELD)
+    advance(status, 0.5)
+
+    status.apply(BOOST)
+    advance(status, 0.6)
+
+    assert [(timer.effect_id, timer.remaining) for timer in status.timers()] == [
+        (StatusEffectId.SPEED_BOOST, pytest.approx(1.4))
+    ]
+
+
+def test_timers_are_a_snapshot_that_cannot_change_the_effects():
+    status = attached_status()
+    status.apply(SHIELD)
+    snapshot = status.timers()
+
+    advance(status, 0.5)
+
+    assert snapshot[0].remaining == 1.0 and status.remaining(StatusEffectId.SHIELD) == pytest.approx(0.5)

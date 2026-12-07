@@ -23,12 +23,13 @@ class MatchPhase(Enum):
     FINISHED = auto()  # every round played; the result is final
 
 
-# FINISHED -> INITIALIZING exists only for ``rematch``; nothing calls it
-# automatically, so a finished match stays finished.
+# Every way back to INITIALIZING exists only for ``restart`` (the pause
+# menu's Restart); nothing calls it automatically, so a finished match
+# stays finished.
 MATCH_TRANSITIONS: Mapping[MatchPhase, FrozenSet[MatchPhase]] = {
     MatchPhase.INITIALIZING: frozenset({MatchPhase.PREPARING}),
-    MatchPhase.PREPARING: frozenset({MatchPhase.IN_PROGRESS}),
-    MatchPhase.IN_PROGRESS: frozenset({MatchPhase.FINISHED}),
+    MatchPhase.PREPARING: frozenset({MatchPhase.IN_PROGRESS, MatchPhase.INITIALIZING}),
+    MatchPhase.IN_PROGRESS: frozenset({MatchPhase.FINISHED, MatchPhase.INITIALIZING}),
     MatchPhase.FINISHED: frozenset({MatchPhase.INITIALIZING}),
 }
 
@@ -130,12 +131,19 @@ class MatchManager:
         """Begin the match once the arena is ready. Starting twice is a bug and raises."""
         self._machine.enter(MatchPhase.PREPARING)
 
-    def rematch(self) -> None:
-        """Start a new match after this one finished: scores and rounds back to zero.
+    def restart(self) -> None:
+        """Abandon this match, finished or not, and start a new one: scores and rounds back to zero.
 
-        Only allowed from FINISHED, and never called automatically: a future
-        menu or key binding decides when players want another match.
+        The new match goes through exactly the same path as the first one
+        (``start``, then round 1 with the long match countdown), so a
+        restart can never leave anything a fresh match would not have. The
+        abandoned round's fight is stopped first; the world itself is reset
+        by round 1's ``prepare_round`` like before every round. Only an
+        explicit request (the pause menu's Restart) calls this; nothing
+        restarts by itself.
         """
+        if self.is_combat_active:
+            self._stage.stop_combat()
         self._machine.enter(MatchPhase.INITIALIZING)
         self._reset_progress()
         self.start()

@@ -516,5 +516,35 @@
     "mute_key": "m",
     "channels": 16,
     "music_fade_duration": 1
+  },
+  "ui": {
+    "hud": {
+      "margin": 4,
+      "padding": 6,
+      "panel_height": 36,
+      "player_panel_width": 400,
+      "match_panel_width": 200,
+      "font_size": 12,
+      "small_font_size": 8,
+      "health_bar_width": 150,
+      "health_bar_height": 16,
+      "low_health_fraction": 0.3,
+      "icon_size": 24,
+      "fight_message_duration": 0.8
+    },
+    "menu": {
+      "title_font_size": 32,
+      "button_font_size": 16,
+      "hint_font_size": 10,
+      "button_width": 360,
+      "button_height": 44,
+      "button_spacing": 12,
+      "logo_size": 140,
+      "navigate_sound": "MENU_NAVIGATION",
+      "confirm_sound": "BUTTON_SELECTION",
+      "back_sound": "MENU_NAVIGATION",
+      "volume_step": 0.1,
+      "match_end_continue_delay": 1.5
+    }
   }
 }

@@ -7,8 +7,12 @@ test fails instead of the coupling quietly spreading.
 
 import ast
 from pathlib import Path
+from typing import Tuple, get_type_hints
 
 import pytest
+
+from battle.player_status import PlayerStatus
+from status.status_effect import StatusEffectTimer
 
 SOURCE_ROOT = Path(__file__).resolve().parent.parent / "src"
 
@@ -230,3 +234,53 @@ def test_physics_knows_nothing_about_arenas_or_levels(module):
 def test_depth_sorting_reads_positions_and_colliders_only():
     forbidden = ("arena", "scenes", "physics.physics_system", "pygame")
     assert forbidden_imports(Path("game_objects/draw_order.py"), forbidden) == []
+
+
+# --- UI: displays and requests, never owns gameplay -------------------------------------
+
+UI_MODULES = modules_in("ui")
+
+
+@pytest.mark.parametrize("module", UI_MODULES, ids=str)
+def test_the_ui_never_reaches_into_gameplay_objects_rules_or_scenes(module):
+    # The HUD reads ``battle.player_status`` snapshots; nothing in ui/ may
+    # import the objects, components or systems those values come from.
+    forbidden = (
+        "game_objects",
+        "components",
+        "physics",
+        "bonuses",
+        "combat",
+        "arena",
+        "effects",
+        "battle.battlefield",
+        "rounds.match_manager",
+        "rounds.round_lifecycle",
+        "scenes",
+        "audio",
+    )
+    assert forbidden_imports(module, forbidden) == []
+
+
+@pytest.mark.parametrize("module", ["ui/menu.py", "ui/menu_input.py"])
+def test_menu_logic_and_input_translation_are_pure(module):
+    # No drawing and no devices: navigation rules are tested with plain calls.
+    forbidden = ("pygame", "input_system.devices", "input_system.input_sources", "input_system.input_system")
+    assert forbidden_imports(Path(module), forbidden) == []
+
+
+@pytest.mark.parametrize(
+    "module", ["ui/menu.py", "ui/menu_input.py", "ui/menu_view.py", "ui/hud.py", "ui/main_menu.py", "ui/pause_menu.py"]
+)
+def test_ui_components_never_read_raw_keys_or_joysticks(module):
+    tree = ast.parse((SOURCE_ROOT / module).read_text(encoding="utf-8"))
+    raw_input = ("pygame.key", "pygame.joystick", "pygame.event")
+    used = [ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Attribute)]
+    assert not [name for name in used if name.startswith(raw_input)]
+
+
+def test_the_player_status_read_model_holds_only_plain_values():
+    # The HUD gets numbers and frozen effect timers, never a way back to the tank.
+    field_types = set(get_type_hints(PlayerStatus).values())
+
+    assert field_types <= {int, float, bool, Tuple[StatusEffectTimer, ...]}

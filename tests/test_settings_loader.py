@@ -7,7 +7,15 @@ from bonuses.bonus_type import BonusType
 from paths import SETTINGS_FILE
 from physics.collision_layers import CollisionLayer
 from resources.asset_catalog import SoundId, SpriteId
-from settings import BattleSettings, DisplaySettings, GameSettings, LoadingSettings, SettingsError, load_settings
+from settings import (
+    BattleSettings,
+    DisplaySettings,
+    GameSettings,
+    HudSettings,
+    LoadingSettings,
+    SettingsError,
+    load_settings,
+)
 
 
 def write_settings(directory: Path, content: object) -> Path:
@@ -509,5 +517,35 @@ def test_bonus_section_is_loaded(tmp_path):
 def test_invalid_bonus_settings_are_rejected(tmp_path, bonuses, expected_message):
     with pytest.raises(SettingsError) as error:
         load_settings(write_settings(tmp_path, {"battle": {"bonuses": bonuses}}))
+
+    assert expected_message in str(error.value)
+
+
+# --- UI section -----------------------------------------------------------------------
+
+
+def test_the_ui_section_is_loaded_apart_from_gameplay_settings(tmp_path):
+    ui = {"hud": {"font_size": 14, "fight_message_duration": 1.0}, "menu": {"volume_step": 0.05, "confirm_sound": "VICTORY"}}
+
+    loaded = load_settings(write_settings(tmp_path, {"ui": ui})).ui
+
+    assert (loaded.hud.font_size, loaded.hud.fight_message_duration) == (14, 1.0)
+    assert (loaded.menu.volume_step, loaded.menu.confirm_sound) == (0.05, SoundId.VICTORY)
+    assert loaded.hud.icon_size == HudSettings().icon_size  # left out: the default
+
+
+@pytest.mark.parametrize(
+    ("ui", "expected_message"),
+    [
+        pytest.param({"hud": {"font_size": 2}}, "hud.font_size' must be >= 6", id="unreadable font"),
+        pytest.param({"hud": {"low_health_fraction": 1.5}}, "hud.low_health_fraction' must be <= 1.0", id="bad fraction"),
+        pytest.param({"menu": {"volume_step": 0}}, "menu.volume_step' must be >= 0.01", id="volume step of nothing"),
+        pytest.param({"menu": {"navigate_sound": "BEEP"}}, "menu.navigate_sound' must be one of", id="unknown sound"),
+        pytest.param({"menu": {"buton_width": 300}}, "Unknown setting(s) in 'ui.menu': buton_width", id="typo"),
+    ],
+)
+def test_invalid_ui_settings_are_reported_by_name(tmp_path, ui, expected_message):
+    with pytest.raises(SettingsError) as error:
+        load_settings(write_settings(tmp_path, {"ui": ui}))
 
     assert expected_message in str(error.value)

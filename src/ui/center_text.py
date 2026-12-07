@@ -1,12 +1,12 @@
-"""Large text in the middle of the screen: the round countdown and the pause label."""
+"""Large text in the middle of the screen: the round countdown and "FIGHT!"."""
 
-from typing import Dict, Protocol, Tuple
+from typing import Protocol, Tuple
 
 import pygame
 
 from resources.asset_catalog import FontId
-from ui.colors import BLACK, WHITE
-from ui.text_rendering import render_shadowed_text
+from ui.colors import WHITE
+from ui.text_cache import TextCache
 
 FONT_SIZE = 64
 SHADOW_OFFSET = (4, 4)
@@ -17,7 +17,7 @@ class FontSource(Protocol):
 
 
 class CenterText:
-    """The minimal presentation for the battle's countdown and pause: one centered line, no UI system.
+    """One big centered line over the battle: the countdown numbers and the start signal.
 
     Each distinct text is rendered once, the first time it is shown, and
     then only blitted. A countdown shows at most a handful of different
@@ -25,12 +25,9 @@ class CenterText:
     """
 
     def __init__(self, fonts: FontSource, screen_size: Tuple[int, int]) -> None:
-        self._font = fonts.get_font(FontId.PRESS_START_2P, FONT_SIZE)
+        self._texts = TextCache(fonts.get_font(FontId.PRESS_START_2P, FONT_SIZE), SHADOW_OFFSET)
         self._center = (screen_size[0] // 2, screen_size[1] // 2)
-        self._rendered: Dict[str, pygame.Surface] = {}
 
     def render(self, surface: pygame.Surface, text: str) -> None:
-        image = self._rendered.get(text)
-        if image is None:
-            image = self._rendered[text] = render_shadowed_text(self._font, text, WHITE, BLACK, SHADOW_OFFSET)
+        image = self._texts.get(text, WHITE)
         surface.blit(image, image.get_rect(center=self._center))
