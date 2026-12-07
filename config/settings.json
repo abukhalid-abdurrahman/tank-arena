@@ -9,6 +9,75 @@
     "dots_step_interval": 0.4
   },
   "battle": {
+    "arena": {
+      "level": "twin_forts.json",
+      "wall_layer": "OBSTACLE",
+      "wall_mask": [
+        "TANK",
+        "PROJECTILE"
+      ],
+      "pixel_mask_alpha_threshold": 127,
+      "crate": {
+        "sprite": "CRATE",
+        "size": 50,
+        "collider_kind": "BOX",
+        "collider": {
+          "width": 48,
+          "height": 48,
+          "offset": {
+            "x": 0,
+            "y": 0
+          },
+          "layer": "OBSTACLE",
+          "mask": [
+            "TANK",
+            "PROJECTILE"
+          ]
+        },
+        "destructible": true,
+        "max_health": 40
+      },
+      "oil_barrel": {
+        "sprite": "OIL_BARREL",
+        "size": 42,
+        "collider_kind": "BOX",
+        "collider": {
+          "width": 38,
+          "height": 38,
+          "offset": {
+            "x": 0,
+            "y": 0
+          },
+          "layer": "OBSTACLE",
+          "mask": [
+            "TANK",
+            "PROJECTILE"
+          ]
+        },
+        "destructible": true,
+        "max_health": 20
+      },
+      "three_rocks": {
+        "sprite": "THREE_ROCKS",
+        "size": 96,
+        "collider_kind": "PIXEL_MASK",
+        "collider": {
+          "width": 40,
+          "height": 40,
+          "offset": {
+            "x": 0,
+            "y": 0
+          },
+          "layer": "OBSTACLE",
+          "mask": [
+            "TANK",
+            "PROJECTILE"
+          ]
+        },
+        "destructible": false,
+        "max_health": 40
+      }
+    },
     "physics": {
       "update_rate_hz": 120,
       "max_substeps": 8,
@@ -196,6 +265,13 @@
         ],
         "sound": "EXPLOSION"
       },
+      "obstacle_destroyed": {
+        "effects": [
+          "SMOKE",
+          "EXPLOSION"
+        ],
+        "sound": "EXPLOSION"
+      },
       "bonus_collected": {
         "effects": [
           "BULLET_IMPACT"
@@ -259,21 +335,11 @@
     "players": [
       {
         "player_id": 1,
-        "tank_sprite": "BLUE_TANK",
-        "spawn_position": {
-          "x": 160,
-          "y": 360
-        },
-        "initial_direction_degrees": 90
+        "tank_sprite": "BLUE_TANK"
       },
       {
         "player_id": 2,
-        "tank_sprite": "RED_TANK",
-        "spawn_position": {
-          "x": 1120,
-          "y": 360
-        },
-        "initial_direction_degrees": 270
+        "tank_sprite": "RED_TANK"
       }
     ]
   },

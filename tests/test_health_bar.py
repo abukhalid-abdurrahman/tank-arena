@@ -4,6 +4,7 @@ import pygame
 import pytest
 from pygame.math import Vector2
 
+from components.component import Component
 from components.health_bar_component import HealthBarComponent, health_bar_layout
 from components.health_component import HealthComponent
 from game_objects.game_object import GameObject
@@ -67,12 +68,37 @@ def test_bar_shrinks_after_damage():
     surface = pygame.Surface((400, 300))
 
     health.take_damage(50)
-    bar.game_object.render(surface)
+    bar.game_object.render_overlay(surface)
 
     fill = bar.layout.fill
     assert fill.width == 25
     assert surface.get_at((fill.left, fill.centery))[:3] == HEALTH_BAR_FILL
     assert surface.get_at((fill.right + 1, fill.centery))[:3] == HEALTH_BAR_BACKGROUND
+
+
+def test_bar_is_an_overlay_drawn_after_every_object_so_nothing_in_front_hides_it():
+    owner, _, bar = bar_owner()
+    wall_in_front = GameObject(position=owner.transform.position + Vector2(0, 200))
+    wall_in_front.add_component(PaintOver(bar.layout.frame))
+    collection = GameObjectCollection()
+    collection.add(owner)
+    collection.add(wall_in_front)  # deeper: drawn after the tank in the world pass
+    surface = pygame.Surface((400, 300))
+
+    collection.render(surface)
+
+    assert surface.get_at(bar.layout.fill.midleft)[:3] == HEALTH_BAR_FILL
+
+
+class PaintOver(Component):
+    """Covers a rectangle with a solid color, like scenery standing in front of the tank."""
+
+    def __init__(self, rect):
+        super().__init__()
+        self._rect = rect
+
+    def render(self, surface):
+        surface.fill((10, 20, 30), self._rect)
 
 
 def test_bar_is_gone_once_its_owner_is_destroyed():

@@ -16,7 +16,7 @@ SpawnFunction = Callable[[GameObject], None]
 
 
 class CombatEffects:
-    """Listener for battle events (Observer pattern): impacts, destroyed objects, collected bonuses.
+    """Listener for battle events (Observer pattern): impacts, destroyed tanks and obstacles, collected bonuses.
 
     Gameplay code only reports *what happened* (``ProjectileImpact``,
     ``Destroyed``, ``BonusCollected``). This class decides what it looks and
@@ -51,6 +51,9 @@ class CombatEffects:
 
     def on_destroyed(self, destroyed: Destroyed) -> None:
         self._play_burst(self._settings.tank_destroyed, destroyed.position)
+
+    def on_obstacle_destroyed(self, destroyed: Destroyed) -> None:
+        self._play_burst(self._settings.obstacle_destroyed, destroyed.position)
 
     def on_bonus_collected(self, collected: BonusCollected) -> None:
         self._play_burst(self._settings.bonus_collected, collected.position)

@@ -18,13 +18,18 @@ Implemented so far:
   `STARTUP_SCENE` in `src/main.py` chooses which one follows loading.
 - GameObject / Component architecture: `TransformComponent`,
   `SpriteComponent`, `AudioComponent`.
-- Two configurable player tanks (Player 1 blue, Player 2 red) spawned in the
-  Battle scene.
+- Two configurable player tanks (Player 1 blue, Player 2 red), placed at the
+  spawn points of the level being played.
+- Arena from a level file (`config/levels/twin_forts.json`): a tiled grass
+  floor, stone walls autotiled from a tileset (corners, ends, straight runs),
+  and obstacles: crates and oil barrels (destroyed by shells) and rock piles
+  (indestructible, with a pixel-precise collider). Objects are depth-sorted,
+  so a tank behind a wall is partly hidden by it.
 - Input system: keyboard and DualSense controllers, logical actions and
   normalized axes per player, configurable device assignment and bindings.
-- Physics: a generic `PhysicsSystem` with oriented-box colliders (SAT),
-  collision layers, static and dynamic bodies, sliding collision response
-  and world bounds, run on a fixed timestep.
+- Physics: a generic `PhysicsSystem` with oriented-box colliders (SAT) and
+  pixel-mask colliders, collision layers, static and dynamic bodies, sliding
+  collision response and world bounds, run on a fixed timestep.
 - Tank movement with inertia: acceleration, braking, coasting and rotational
   inertia, all configurable.
 - Movement effects: track marks on the ground, pooled dust particles and an
@@ -60,7 +65,8 @@ Implemented so far:
 tanks-arena/
 ├── assets/                 # images, sprites, animations, sounds, fonts
 ├── config/
-│   └── settings.json       # adjustable game parameters
+│   ├── settings.json       # adjustable game parameters
+│   └── levels/             # arena layouts (ASCII grid, spawn points, ground)
 ├── src/
 │   ├── main.py             # entry point and game loop
 │   ├── paths.py            # project-relative filesystem locations
@@ -70,12 +76,13 @@ tanks-arena/
 │   ├── resources/          # asset catalog, cache, resource manager, preloader, icon loader
 │   ├── scenes/             # Scene base class, SceneId, SceneManager, one file per scene
 │   ├── math_utils.py       # move_towards, sign
-│   ├── game_objects/       # GameObject, GameObjectCollection, Tank, Projectile and their factories
+│   ├── game_objects/       # GameObject, GameObjectCollection, draw order, Tank, Projectile and their factories
 │   ├── components/         # transform, sprite, audio, physics, movement, combat and effect components
-│   ├── physics/            # shapes, SAT detection, response, layers, world bounds, fixed timestep, PhysicsSystem
+│   ├── physics/            # shapes (box, pixel mask), SAT + mask detection, narrow phase, response, layers, bounds, PhysicsSystem
 │   ├── audio/              # AudioMixer (sound effects, loops, music, volumes, mute), mute hotkey
 │   ├── combat/             # cooldown, muzzle pose, launch contract, impact event, damage eligibility
 │   ├── rounds/             # RoundReferee (who won), RoundLifecycle (round phases and timing)
+│   ├── arena/              # LevelDefinition, wall autotiling and merging, obstacles, ground, Arena
 │   ├── bonuses/            # BonusType, Bonus entity, BonusEffects (rules), BonusFactory, BonusSpawner
 │   ├── status/             # Stat, StatusEffect: timed stat multipliers (speed boost, shield)
 │   ├── effects/            # animation clips/player, effect factory, combat effects, particles, ground decals
@@ -126,10 +133,10 @@ out-of-range values stop the game with a message naming the setting.
 | `battle.players`               | list  | 2 players | exactly 2 entries, unique `player_id` |
 | `battle.players[i].player_id`  | int   | 1, 2 | ≥ 1 |
 | `battle.players[i].tank_sprite` | sprite name | `BLUE_TANK`, `RED_TANK` | any `SpriteId` member name |
-| `battle.players[i].spawn_position` | `{x, y}` | (160, 360), (1120, 360) | ≥ 0, world pixels, tank center |
-| `battle.players[i].initial_direction_degrees` | float | 90, 270 | 0 – 360 |
 
-Directions are in degrees, clockwise, with 0 = facing up (90 = right, 270 = left).
+Where each tank starts is not a player setting: spawn points belong to the
+level (see *Level files* below). Directions are in degrees, clockwise, with
+0 = facing up (90 = right, 270 = left).
 
 ### Physics (`battle.physics` section)
 
@@ -198,9 +205,10 @@ Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
 | `offset` | world-space shift from the spot that triggered it (smoke rises 6 px) |
 
 `target_hit` (a hit that dealt damage, sound `PLAYER_DAMAGE`), `obstacle_hit`
-(anything else, sound `PROJECTILE_IMPACT`) and `tank_destroyed` (large smoke
-and explosion, sound `EXPLOSION`) and `bonus_collected` (a spark, sound
-`BONUS_PICKUP`) are *effect bursts*. Each lists which
+(anything else, sound `PROJECTILE_IMPACT`), `tank_destroyed` (large smoke
+and explosion, sound `EXPLOSION`), `obstacle_destroyed` (a crate or barrel
+shot to pieces: smoke and explosion, sound `EXPLOSION`) and
+`bonus_collected` (a spark, sound `BONUS_PICKUP`) are *effect bursts*. Each lists which
 effects to spawn, drawn in order (`EffectId` names), and which `sound` to play.
 
 ### Rounds (`battle.rounds` section)
@@ -231,6 +239,54 @@ effects to spawn, drawn in order (`EffectId` names), and which `sound` to play.
 | `speed.sprite` / `multiplier` / `duration` | `SPEED_BOOST_BONUS` / 1.5 / 6.0 | top speed and acceleration factor, seconds |
 | `shield.sprite` / `duration` | `DEFENSIVE_SHIELD_BONUS` / 5.0 | seconds without taking damage |
 | `weapon.sprite` / `ammunition` | `WEAPON_UPGRADE_BONUS` / 15 | rounds added (never above maximum) |
+
+### Arena (`battle.arena` section)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `level` | `twin_forts.json` | file name inside `config/levels/` |
+| `wall_layer` / `wall_mask` | `OBSTACLE` / `[TANK, PROJECTILE]` | collision filtering of the merged wall colliders |
+| `pixel_mask_alpha_threshold` | 127 | pixel-mask colliders keep sprite pixels with alpha above this (0 – 254) |
+| `crate`, `oil_barrel`, `three_rocks` | see below | one obstacle kind each |
+
+Each obstacle kind:
+
+| Setting | Crate | Oil barrel | Three rocks | Meaning |
+|---------|-------|------------|-------------|---------|
+| `sprite` | `CRATE` | `OIL_BARREL` | `THREE_ROCKS` | `SpriteId` name (required) |
+| `size` | 50 | 42 | 96 | longest side in px, after transparent padding is trimmed |
+| `collider_kind` | `BOX` | `BOX` | `PIXEL_MASK` | rectangle, or the sprite's own opaque pixels |
+| `collider` | 48×48 | 38×38 | (unused size) | box size, offset, `layer`, `mask`; a pixel mask uses only layer and mask |
+| `destructible` / `max_health` | true / 40 | true / 20 | false | shells destroy it when health runs out (2 shells, 1 shell) |
+
+### Level files (`config/levels/*.json`)
+
+A level is validated with the same loader and rules as `settings.json`.
+
+```json
+{
+  "name": "Twin Forts",
+  "tile_size": 40,
+  "ground": {"sprite": "GRASS", "texture_size": 256},
+  "tiles": ["################################", "#..............................#", "..."],
+  "spawns": [{"player_id": 1, "column": 3, "row": 9, "direction_degrees": 90}, "..."]
+}
+```
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `name` | required | shown in error messages |
+| `tiles` | required | one string per row, all the same length, ≥ 4×4. `#` wall, `.` empty, `c` crate, `b` oil barrel, `r` rock pile (placed at the cell center) |
+| `spawns` | required | one per player: `player_id`, `column` and `row` in *grid units* (3 = the line between cells 2 and 3, 3.5 = a cell center), `direction_degrees` |
+| `tile_size` | 40 | px per cell (8 – 256); the world is columns × rows cells |
+| `ground.sprite` / `ground.texture_size` | `GRASS` / 256 | seamless texture and the size of one repetition, in px |
+
+Checked when the file is loaded: even rows, known symbols, spawn points
+inside the grid and not on a wall or obstacle cell, one spawn per player,
+and a spawn for every battle player. Checked when the arena is built (it
+depends on the tank's size): a tank fits at each spawn point without
+touching a wall, an obstacle, the other tank or the arena's edge.
+Problems stop the game with a message naming the level and the cause.
 
 ### Audio (`audio` section)
 
@@ -293,6 +349,12 @@ adding one dataclass field there; the loader validates it automatically.
 - **Window icon**: `tanks_arena.ico` stores PNG images, which SDL cannot read
   directly, so `icon_loader.py` parses the ICO container and loads its largest
   (256×256) image.
+- **Arena images are prepared once per arena**, never per tile or per frame:
+  the floor is baked into one world-sized surface, the eleven wall pieces
+  are cut from the tileset (`arena/wall_tiles.py` declares each piece's
+  source rectangle) and stretched to one cell, each row run of walls is
+  pre-rendered into one image, and each obstacle kind is trimmed and scaled
+  once (its pixel mask, too). Building the whole arena takes about 5 ms.
 - A missing or corrupt asset raises `AssetLoadError` with the file path. The
   test suite also checks that every cataloged file exists.
 - **Animation atlas** (`src/resources/animation_atlas.py`): the animation
@@ -336,7 +398,8 @@ adding one dataclass field there; the loader validates it automatically.
   0 = up) and per-axis scale. Every other component reads or changes it, so
   no component keeps its own copy of position or rotation.
 - **Component lifecycle**: `on_attach` → `fixed_update` (per physics step)
-  / `update` / `render` (per frame) while active → `on_destroy`.
+  / `update` / `render` / `render_overlay` (per frame) while active →
+  `on_destroy`.
   `on_active_changed` fires when the object is paused or resumed, and
   `on_collision` when the PhysicsSystem reports a contact. Every hook is
   optional.
@@ -356,9 +419,21 @@ adding one dataclass field there; the loader validates it automatically.
   `TeamComponent`, `AmmunitionComponent`, `WeaponComponent`,
   `ProjectileComponent`, `LifetimeComponent`, `MuzzleFlashComponent`,
   `WeaponSoundComponent`, `AnimationComponent`.
-- **Render layers**: a GameObject subclass declares `render_layer`
-  (`PICKUPS` under `DEFAULT`). The collection draws lower layers first and
-  keeps insertion order within a layer, so bonuses lie under the tanks.
+- **`StaticImageComponent`** draws a fixed, pre-rendered image with its
+  bottom-center at the owner's position (used for wall rows).
+- **Render layers and depth sorting** (`game_objects/draw_order.py`): the
+  frame is drawn bottom to top as arena floor, ground decals (track marks),
+  `GROUND_DECORATIONS` (bonuses), `WORLD` (walls, obstacles, tanks, shells),
+  `EFFECTS` (explosions, smoke), then the overlay pass (health bars) and the
+  scene's UI. A subclass declares `default_render_layer`; one object can
+  override it (`GameObject(render_layer=...)`, used for effects). Within a
+  layer, objects are **Y-sorted** by where they stand on the ground: the
+  bottom of the collider's box, or the position for objects without a
+  collider. Static scenery and moving objects share the `WORLD` layer on
+  purpose: a tank north of a wall is drawn first and the wall covers it,
+  a tank south of the wall is drawn over it. Sorting never moves anything,
+  and equal depths keep insertion order (no flicker). Health bars use
+  `render_overlay`, so a wall in front of a tank never hides its health.
 - **Runtime creation**: objects created during play (shells, effects,
   bonuses) are built by their factory and registered through the scene's
   single `_spawn` function: into the object collection (update, render,
@@ -432,18 +507,23 @@ BattleScene.update(dt)
 - **Generic**: `PhysicsSystem` works only with transform, rigid body and
   collider components. It never imports tanks, input, scenes or rendering
   (an architecture test checks this).
-- **Detection**: colliders are oriented rectangles. A cheap axis-aligned box
-  test rejects far pairs, then the Separating Axis Theorem gives the exact
-  answer plus a contact normal and penetration depth.
+- **Detection**: a collider is an oriented rectangle (`RectangleShape`) or a
+  pixel mask (`MaskShape`). The *broad phase* compares axis-aligned boxes
+  (for a mask: its bounding rectangle) and rejects far pairs. The *narrow
+  phase* (`physics/narrow_phase.py`) then picks the exact test: two
+  rectangles use the Separating Axis Theorem (exact normal and depth);
+  anything involving a mask rasterizes the rectangle and compares pixels with
+  `pygame.mask` (see *Pixel-mask colliders*). `step` and `overlapping` use
+  the same dispatch.
 - **Layers**: each collider has a `layer` and a `mask`. A pair collides only
   if each one's mask contains the other's layer.
 - **Response**: overlapping bodies are pushed apart along the normal, split
   by inverse mass (a static body never moves). Then only the velocity *into*
   the surface is removed, so a tank hitting a wall at an angle slides along
   it. `restitution` 0 means no bounce.
-- **World bounds**: the scene passes its size to `WorldBounds`. The rotated
-  collider's bounding box must stay inside, so no part of the hull leaves
-  the screen. Bodies stop or slide along the edge and never bounce.
+- **World bounds**: the scene passes the *arena's* size (from the level, not
+  the window) to `WorldBounds`. The rotated collider's bounding box must
+  stay inside, so no part of the hull leaves the arena. Bodies stop or slide along the edge and never bounce.
 - **Fixed timestep**: physics always advances in equal steps, so motion and
   collisions are identical at 30 or 240 FPS, and a long frame cannot make a
   tank tunnel through another.
@@ -457,9 +537,27 @@ BattleScene.update(dt)
   long as it lasts; enter/exit events were not added because nothing needs
   them yet (a bonus is gone on first use).
 - **Overlap query**: `PhysicsSystem.overlapping(shape, center, layers)`
-  answers "what is in this area?" with the same box pre-check and SAT test
-  as the simulation. Nothing moves and nobody is notified. The bonus
-  spawner uses it to find free spots.
+  answers "what is in this area?" with the same box pre-check and narrow
+  phase as the simulation. Nothing moves and nobody is notified. The bonus
+  spawner uses it to find free spots (so bonuses never appear on walls or
+  obstacles), and the arena uses it to check spawn points.
+- **Pixel-mask colliders** (`MaskShape`, `physics/mask_collision.py`): built
+  once from the obstacle's image *as drawn* (already scaled), keeping pixels
+  above `pixel_mask_alpha_threshold`. Rotated masks are cached per whole
+  degree. Overlap comes from `Mask.overlap`. Masks have no edges for SAT, so
+  the normal is estimated from how the overlapping area changes when the
+  other shape is nudged by one pixel (a finite-difference gradient), and
+  the depth by stepping along that normal until nothing overlaps. A tank
+  driving into the rock pile stops at its outline, not at its bounding box,
+  and slides around its rounded sides. Precision is one pixel.
+- **Performance** (measured with the Twin Forts level, 43 colliders, 16
+  bonuses): checking all pairs in every solver pass cost ~7 ms per step,
+  almost all of it spent *looking* at pairs of walls. Now candidate pairs are
+  built once per step (static-static pairs and non-interacting layers are
+  dropped, static boxes are computed once), and a moving object's box is
+  rebuilt only after a contact moves it. A whole battle update now takes
+  ~2.5 ms per frame (two physics steps included), and rendering ~1.7 ms.
+  A spatial grid is still not needed: only a handful of objects move.
 
 ## Combat system
 
@@ -663,6 +761,49 @@ PhysicsSystem.step → tank overlaps bonus trigger → BonusComponent.on_collisi
   effects are cleared. The next round is a fresh scene: a new spawner, no
   bonuses, tanks at their base values.
 
+## Arena and levels
+
+```
+config/levels/twin_forts.json ── load_level (schema validation, spawns per player)
+   ▼
+LevelDefinition (pure data: grid, spawns, ground)
+   ▼
+Arena (one per round, built in BattleScene.on_enter)
+ ├─ floor: ground texture baked into one surface
+ ├─ walls: autotile → WallSegment per row run (drawn)   merge → Wall blocks (collide)
+ ├─ obstacles: ObstacleFactory → Obstacle (sprite + box or pixel-mask collider [+ health])
+ ├─ bounds: WorldBounds from the level size
+ └─ spawn poses, checked with PhysicsSystem.overlapping
+         ▼ everything enters the battle through the scene's _spawn
+```
+
+- **Level ≠ Arena ≠ game objects.** `LevelDefinition` is data and knows no
+  sprites or physics. `Arena` turns it into objects, the floor and spawn
+  poses; it does not simulate, draw objects, or judge rounds. Walls and
+  obstacles are ordinary GameObjects, simulated by the PhysicsSystem and
+  drawn by the collection like everything else.
+- **Autotiling** (`arena/wall_tiles.py`): each wall cell picks its piece
+  from its four neighbours (corners, horizontal ends and middles, vertical
+  top and bottom halves). Long horizontal walls alternate two middle
+  variants; vertical walls are paired into top/bottom halves counted from
+  where the run starts. The sheet has no T-junction or crossing pieces;
+  those cells use the pillar block. Twin Forts needs none.
+- **Drawing and colliding are separate.** Each horizontal run of wall cells
+  is pre-rendered into one image (`WallSegment`, Y-sorted by its bottom
+  edge). Collision uses greedily merged rectangles (`Wall`): the Twin Forts
+  level has 136 wall cells, 52 drawn segments and 17 colliders. Fewer
+  seams mean tanks slide along walls without catching on box corners.
+- **Obstacles**: crates and barrels are boxes with health; a shell damages
+  anything with health and no team, so they needed no new combat code.
+  A destroyed obstacle plays `obstacle_destroyed` and frees its cell.
+  Rocks are indestructible and use the pixel mask.
+- **Spawn points live in the level**, in grid units, so a level stays valid
+  if its tile size changes. The shipped level is a mirror image (a test
+  checks it), so both players start with the same cover and the same paths.
+- **Round restart**: the arena is part of the Battle scene, which is rebuilt
+  every round, so crates that were shot are back and nothing is duplicated
+  (`populate` refuses to run twice).
+
 ## Architectural decisions
 
 - **Settings load before the window, assets load inside the loop.** The
@@ -694,9 +835,20 @@ PhysicsSystem.step → tank overlaps bonus trigger → BonusComponent.on_collisi
   rigid body is static. A separate flag could contradict the components.
 - **Arcade collision response.** Position correction plus a normal-only
   impulse. No friction or spin, because tanks should slide, not tumble.
-- **All-pairs collision checks.** O(n²) is negligible for two tanks and a few
-  obstacles. A spatial grid would only be worth it once measurements show
-  a need.
+- **All-pairs candidate search, once per step.** Measuring the first arena
+  showed that pair *bookkeeping*, not collision math, dominated. Filtering
+  candidate pairs once per step brought physics from ~7 ms to well under
+  1 ms per step. With two moving tanks a spatial grid would add complexity
+  for no measurable gain; it is the next step only if many more objects move.
+- **Pixel masks only where the outline matters.** Rectangles are exact and
+  cheaper for boxy things (walls, crates, barrels, tanks). Only the rock
+  pile, whose box would block tanks in mid-air, uses a mask. Both share the
+  broad phase and the overlap query.
+- **One world layer, sorted by depth.** Fixed layers for "static scenery"
+  and "moving objects" cannot show a tank behind a wall. Sorting both by
+  where they touch the ground can, and a handful of real layers (ground
+  decorations, effects, overlay) still settle what must always be under or
+  over everything.
 - **Collision events instead of game rules in physics.** The PhysicsSystem
   notifies objects through `on_collision`; damage rules live in combat code.
 - **Projectiles are trigger colliders.** They report hits without shoving

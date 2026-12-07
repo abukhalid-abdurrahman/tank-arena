@@ -168,3 +168,34 @@ def test_health_movement_and_physics_know_nothing_about_bonuses(module):
 def test_bonuses_do_not_reach_into_tanks_scenes_or_devices(module):
     forbidden = ("game_objects.tank", "scenes", "input_system", "audio", "components.tank_movement_component")
     assert forbidden_imports(module, forbidden) == []
+
+
+@pytest.mark.parametrize("module", modules_in("arena"), ids=str)
+def test_the_arena_builds_the_world_without_knowing_scenes_tanks_rounds_input_or_audio(module):
+    forbidden = (
+        "scenes",
+        "game_objects.tank",
+        "game_objects.tank_factory",
+        "rounds",
+        "input_system",
+        "audio",
+        "bonuses",
+        "effects",
+    )
+    assert forbidden_imports(module, forbidden) == []
+
+
+@pytest.mark.parametrize("module", ["arena/level_definition.py", "arena/wall_geometry.py", "arena/obstacle_kind.py"])
+def test_level_data_and_wall_geometry_need_no_physics_objects_or_assets(module):
+    forbidden = ("physics", "components", "game_objects", "resources.resource_manager", "pygame.mask", "pygame.draw")
+    assert forbidden_imports(Path(module), forbidden) == []
+
+
+@pytest.mark.parametrize("module", modules_in("physics"), ids=str)
+def test_physics_knows_nothing_about_arenas_or_levels(module):
+    assert forbidden_imports(module, ("arena",)) == []
+
+
+def test_depth_sorting_reads_positions_and_colliders_only():
+    forbidden = ("arena", "scenes", "physics.physics_system", "pygame")
+    assert forbidden_imports(Path("game_objects/draw_order.py"), forbidden) == []

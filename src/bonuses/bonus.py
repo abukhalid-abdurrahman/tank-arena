@@ -29,10 +29,10 @@ class Bonus(GameObject):
 
     The bonus does not decide when or where it appears (``BonusSpawner``)
     or what it does to a tank (``BonusEffects``). It is drawn on the
-    pickup layer, under the tanks.
+    ground-decorations layer, under the tanks.
     """
 
-    render_layer = RenderLayer.PICKUPS
+    default_render_layer = RenderLayer.GROUND_DECORATIONS
 
     def __init__(
         self,

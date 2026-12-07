@@ -1,9 +1,10 @@
 """Battle scene (Scene ID 1).
 
-Current state: both players drive their tanks around an empty arena and
-shoot at each other. Tanks collide with each other and the window edges;
-shells damage the enemy tank, and a tank with no health left explodes and
-is removed. Bonuses appear during the fight and are collected by driving
+Current state: both players drive their tanks around an arena built from
+a level file (walls, crates, oil barrels, rocks) and shoot at each other.
+Tanks collide with each other, the scenery and the arena's edge; shells
+damage the enemy tank and destructible obstacles, and a tank with no
+health left explodes and is removed. Bonuses appear during the fight and are collected by driving
 over them. The last tank standing wins the round (both destroyed in the
 same frame: a draw), the result is shown, and the next round starts.
 """
@@ -14,6 +15,8 @@ from typing import Callable, Dict, Optional, Tuple
 import pygame
 from pygame.math import Vector2
 
+from arena.arena import Arena
+from arena.level_definition import LevelDefinition
 from audio.audio_mixer import AudioMixer
 from bonuses.bonus_effects import BonusEffects
 from bonuses.bonus_factory import BonusFactory
@@ -33,7 +36,7 @@ from input_system.input_system import InputSystem
 from physics.fixed_timestep import FixedTimestep
 from physics.collision_layers import CollisionLayer, combine_layers
 from physics.physics_system import PhysicsSystem
-from physics.shapes import RectangleShape
+from physics.shapes import CollisionShape, RectangleShape
 from physics.world_bounds import WorldBounds
 from resources.asset_catalog import MusicId
 from resources.resource_manager import ResourceManager
@@ -66,12 +69,16 @@ class BattleScene(Scene):
     2. **Frame update** with the real frame time: effects, animations, audio.
     3. **Round update**: the round is judged once per frame, after all the
        physics steps, and its phase may change (see ``RoundLifecycle``).
-    4. **Render**: ground marks first, then the objects, then the result.
+    4. **Render**: the arena floor, ground marks, the objects (by layer and
+       depth, see ``game_objects.draw_order``), their overlays (health
+       bars), then the result.
 
     The scene decides *what* exists and *when* each stage runs. Shooting,
     ammunition, projectile flight, collisions, damage and effects all live
     in components and systems. The scene only connects them:
 
+    * the Arena (built from the level) creates walls and obstacles through
+      ``_spawn``, sets the world's edge and says where each tank starts,
     * ``_spawn`` is the single way new objects (shells, explosions) enter
       the battle: into the object collection and, if solid, into physics,
     * projectile impacts and collected bonuses go to CombatEffects; a
@@ -100,14 +107,19 @@ class BattleScene(Scene):
         resources: ResourceManager,
         settings: BattleSettings,
         input_system: InputSystem,
-        world_size: Tuple[int, int],
+        screen_size: Tuple[int, int],
         audio: AudioMixer,
+        level: LevelDefinition,
         rng: Optional[random.Random] = None,
     ) -> None:
         self._resources = resources
         self._audio = audio
         self._settings = settings
         self._input_system = input_system
+        self._level = level
+        # The world is as big as the level, not the window: physics edges,
+        # ground marks and bonus positions all use the arena's size.
+        world_size = level.pixel_size
         physics = settings.physics
         self._ground = GroundDecals(world_size)
         self._physics = PhysicsSystem(
@@ -119,7 +131,9 @@ class BattleScene(Scene):
         self._game_objects = GameObjectCollection()
         self._round = RoundLifecycle((player.player_id for player in settings.players), settings.rounds)
         self._world_size = world_size
+        self._screen_size = screen_size
         self._rng = rng or random.Random()
+        self._arena: Optional[Arena] = None
         self._bonus_spawner: Optional[BonusSpawner] = None
         # Built in on_enter, which is where a scene fetches its assets.
         self._combat_effects: Optional[CombatEffects] = None
@@ -145,11 +159,23 @@ class BattleScene(Scene):
     def round(self) -> RoundLifecycle:
         return self._round
 
+    @property
+    def arena(self) -> Optional[Arena]:
+        return self._arena
+
     def on_enter(self) -> None:
         countdown = self._settings.rounds.result_duration
-        self._result_banner = RoundResultBanner(self._resources, self._world_size, countdown)
+        self._result_banner = RoundResultBanner(self._resources, self._screen_size, countdown)
         effects = EffectFactory(self._settings.effects, self._resources.get_animation_frames)
         self._combat_effects = combat_effects = CombatEffects(effects, self._settings.effects, self._spawn, self._audio)
+        self._arena = arena = Arena(
+            self._level,
+            self._settings.arena,
+            self._resources.get_image,
+            on_obstacle_destroyed=combat_effects.on_obstacle_destroyed,
+        )
+        # Scenery first: tanks are then checked against walls and obstacles.
+        arena.populate(self._spawn)
         projectiles = ProjectileFactory(self._resources, self._spawn, on_impact=combat_effects.on_impact)
         tanks = TankFactory(
             self._settings.tank,
@@ -160,8 +186,12 @@ class BattleScene(Scene):
             self._audio,
             on_destroyed=self._on_tank_destroyed,
         )
+        tank_collider = self._settings.tank.collider
+        tank_footprint = RectangleShape(tank_collider.width, tank_collider.height)
         for player in self._settings.players:
-            self._spawn(tanks.create(player, self._input_system.player(player.player_id)))
+            pose = arena.require_free_spawn(player.player_id, self._physics, tank_footprint)
+            player_input = self._input_system.player(player.player_id)
+            self._spawn(tanks.create(player, player_input, pose.position, pose.direction_degrees))
         bonuses = BonusFactory(
             self._settings.bonuses,
             self._resources,
@@ -198,7 +228,9 @@ class BattleScene(Scene):
         return NEXT_ROUND_SCENE if self._round.phase is RoundPhase.FINISHED else None
 
     def render(self, surface: pygame.Surface) -> None:
-        surface.fill(BLACK)
+        surface.fill(BLACK)  # around the arena, if the window is larger than the level
+        if self._arena is not None:
+            self._arena.render_floor(surface)
         self._ground.render(surface)
         self._game_objects.render(surface)
         if self._round.phase is RoundPhase.RESULT and self._result_banner is not None:
@@ -222,7 +254,7 @@ class BattleScene(Scene):
         if self._bonus_spawner is not None:
             self._bonus_spawner.remove_all()
 
-    def _area_is_free(self, shape: RectangleShape, center: Vector2) -> bool:
+    def _area_is_free(self, shape: CollisionShape, center: Vector2) -> bool:
         return not self._physics.overlapping(shape, center, BONUS_BLOCKING_LAYERS)
 
     def _announce_result(self) -> None:

@@ -27,6 +27,7 @@ class Component:
         fixed_update      -> every physics step while the owner is active (simulation)
         update            -> every frame while the owner is active (effects, audio)
         render            -> every frame while the owner is active (visual components)
+        render_overlay    -> every frame, after the whole world is drawn (health bars)
         on_collision      -> when the PhysicsSystem finds the owner touching another object
         on_active_changed -> when the owner is deactivated or reactivated
         on_destroy        -> once, when the owner is destroyed (cleanup)
@@ -67,6 +68,9 @@ class Component:
 
     def render(self, surface: pygame.Surface) -> None:
         """Draw the component. Only visual components override this."""
+
+    def render_overlay(self, surface: pygame.Surface) -> None:
+        """Draw on top of every object (after all layers), so walls or effects never hide it."""
 
     def on_collision(self, collision: "CollisionEvent") -> None:
         """React to touching ``collision.other`` (after the physics step resolved it)."""

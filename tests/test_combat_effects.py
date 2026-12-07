@@ -17,7 +17,7 @@ from components.weapon_sound_component import WeaponSoundComponent
 from effects.combat_effects import CombatEffects
 from effects.effect_factory import EffectFactory
 from effects.effect_id import EffectId
-from game_objects.game_object import GameObject
+from game_objects.game_object import GameObject, RenderLayer
 from input_system.player_input import PlayerInput
 from resources.asset_catalog import SoundId
 from settings import CombatEffectsSettings, EffectBurstSettings, EffectSettings, OffsetSettings, WeaponSettings
@@ -175,6 +175,22 @@ def test_destroyed_tank_explodes_where_it_was():
     rig.effects.on_destroyed(Destroyed(GameObject(), Vector2(400, 300), source=None))
 
     rig.assert_burst(EFFECTS.tank_destroyed, (400, 300))
+
+
+def test_destroyed_obstacle_gets_its_own_smaller_burst():
+    rig = CombatEffectsRig()
+
+    rig.effects.on_obstacle_destroyed(Destroyed(GameObject(), Vector2(140, 100), source=None))
+
+    rig.assert_burst(EFFECTS.obstacle_destroyed, (140, 100))
+    largest = max(EFFECTS.effect(effect_id).size for effect_id in EFFECTS.obstacle_destroyed.effects)
+    assert largest < max(EFFECTS.effect(effect_id).size for effect_id in EFFECTS.tank_destroyed.effects)
+
+
+def test_effects_are_drawn_on_the_effects_layer_above_the_world():
+    effect = make_effect_factory().create(EffectId.EXPLOSION, Vector2())
+
+    assert effect.render_layer is RenderLayer.EFFECTS
 
 
 def test_effects_clean_themselves_up_after_their_animation():

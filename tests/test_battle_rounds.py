@@ -22,6 +22,7 @@ from input_system.actions import InputAction
 from resources.asset_catalog import SoundId
 from rounds.round_lifecycle import RoundPhase
 from rounds.round_referee import RoundOutcome
+from arena_fixtures import OPEN_LEVEL
 from scenes.battle_scene import BattleScene
 from scenes.scene_id import SceneId
 from scenes.scene_manager import SceneManager
@@ -44,7 +45,9 @@ class Battle:
     def __init__(self, settings=ONE_HIT_BATTLE, enter=True):
         self.input = FakeInputSystem()
         self.mixer, self.backend = make_mixer()
-        self.make_scene = partial(BattleScene, FakeResources(), settings, self.input, SCREEN_SIZE, self.mixer)
+        self.make_scene = partial(
+            BattleScene, FakeResources(), settings, self.input, SCREEN_SIZE, self.mixer, OPEN_LEVEL
+        )
         self.scene = self.make_scene()
         if enter:
             self.scene.on_enter()

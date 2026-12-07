@@ -2,6 +2,8 @@
 
 from typing import Optional
 
+from pygame.math import Vector2
+
 from audio.audio_mixer import AudioMixer
 from combat.launch import ProjectileLauncher
 from components.destructible_component import DestroyedListener
@@ -58,8 +60,10 @@ class TankFactory:
             scale_frames_to_largest(resources.get_animation_frames(DUST_SHEET), dust.size, dust.opacity)
         )
 
-    def create(self, player: PlayerSettings, player_input: PlayerInput) -> Tank:
-        """Create the tank described by one player's settings, driven by that player's input."""
+    def create(
+        self, player: PlayerSettings, player_input: PlayerInput, position: Vector2, direction_degrees: float
+    ) -> Tank:
+        """Create one player's tank at its spawn point (from the level), driven by that player's input."""
         visuals = TankVisuals(
             sprite=self._resources.get_image(player.tank_sprite),
             track_stamp=self._track_stamp,
@@ -69,8 +73,8 @@ class TankFactory:
         )
         return Tank(
             player_id=player.player_id,
-            position=(player.spawn_position.x, player.spawn_position.y),
-            direction_degrees=player.initial_direction_degrees,
+            position=(position.x, position.y),
+            direction_degrees=direction_degrees,
             settings=self._settings,
             visuals=visuals,
             player_input=player_input,

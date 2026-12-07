@@ -2,19 +2,32 @@
 
 from dataclasses import dataclass
 from itertools import combinations
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from pygame.math import Vector2
 
 from components.collider_component import ColliderComponent
 from components.rigid_body_component import RigidBodyComponent
 from game_objects.game_object import GameObject
-from physics.collision_detection import Contact, contact_point, detect_polygon_collision, polygon_bounds
+from physics.collision_detection import Bounds, Contact, polygon_bounds
 from physics.collision_event import CollisionEvent
 from physics.collision_layers import CollisionLayer
 from physics.collision_response import remove_velocity_into, resolve_contact
-from physics.shapes import RectangleShape
+from physics.narrow_phase import detect_collision, estimate_contact_point
+from physics.shapes import CollisionShape, PlacedShape
 from physics.world_bounds import WorldBounds
+
+
+@dataclass(frozen=True)
+class CandidatePair:
+    """Two colliders that may touch this step; a static one's box is computed once per step."""
+
+    first: GameObject
+    second: GameObject
+    first_collider: ColliderComponent
+    second_collider: ColliderComponent
+    first_static_bounds: Optional[Bounds]
+    second_static_bounds: Optional[Bounds]
 
 
 @dataclass(frozen=True)
@@ -49,10 +62,13 @@ class PhysicsSystem:
        pickup, a sound) is decided by the objects' own components. That
        keeps game rules out of this class (Observer pattern).
 
-    Pairs are checked all-against-all (O(n^2)). With two tanks and a
-    handful of future obstacles that costs nothing. A spatial grid
-    would only pay off with many more objects, so it is left out until
-    measurements call for it.
+    Candidate pairs are found all-against-all (O(n^2)) once per step, and
+    static-static pairs are dropped right there (see ``_candidate_pairs``),
+    so the solver passes only test moving objects against everything else.
+    The box test then rejects distant pairs. With the arena's few dozen
+    colliders a step costs well under a millisecond (measured; see the
+    README). A spatial grid would only pay off with many more *moving*
+    objects, so it is left out until measurements call for it.
     """
 
     def __init__(self, solver_iterations: int, restitution: float, bounds: Optional[WorldBounds] = None) -> None:
@@ -91,9 +107,12 @@ class PhysicsSystem:
             game_object for game_object in active_objects if game_object.get_component(ColliderComponent).enabled
         ]
 
+        # Which pairs *could* touch does not change during a step: filter once,
+        # then let every solver pass work only on those.
+        candidates = self._candidate_pairs(participants)
         collisions: List[Collision] = []
         for iteration in range(self._solver_iterations):
-            resolved = self._resolve_pairs(participants)
+            resolved = self._resolve_pairs(candidates)
             if iteration == 0:
                 collisions = resolved
             self._resolve_bounds(participants)
@@ -104,18 +123,19 @@ class PhysicsSystem:
         self._purge_destroyed()
 
     def overlapping(
-        self, shape: RectangleShape, center: Vector2, layers: CollisionLayer, rotation_degrees: float = 0.0
+        self, shape: CollisionShape, center: Vector2, layers: CollisionLayer, rotation_degrees: float = 0.0
     ) -> Tuple[GameObject, ...]:
         """Registered objects on any of ``layers`` whose colliders overlap ``shape`` placed at ``center``.
 
         A read-only spatial query: nothing moves and nobody is notified. It
-        uses the same box pre-check and SAT test as ``step``, so "is this
-        spot free?" (e.g. where to put a bonus) is answered by exactly the
-        collision rules the simulation itself uses, not by a second,
-        approximate collision system.
+        uses the same box pre-check and narrow-phase test as ``step``, so
+        "is this spot free?" (where to put a bonus, whether a spawn point is
+        clear) is answered by exactly the collision rules the simulation
+        itself uses, pixel masks included, not by a second, approximate
+        collision system.
         """
-        probe = shape.world_polygon(Vector2(center), rotation_degrees)
-        probe_bounds = polygon_bounds(probe)
+        probe = PlacedShape(shape, Vector2(center), rotation_degrees)
+        probe_bounds = polygon_bounds(probe.polygon())
         found = []
         for game_object in self._objects:
             collider = game_object.get_component(ColliderComponent)
@@ -123,7 +143,7 @@ class PhysicsSystem:
                 continue
             if not probe_bounds.overlaps(collider.world_bounds()):
                 continue
-            if detect_polygon_collision(probe, collider.world_polygon()) is not None:
+            if detect_collision(probe, collider.placed_shape()) is not None:
                 found.append(game_object)
         return tuple(found)
 
@@ -144,24 +164,67 @@ class PhysicsSystem:
         transform.rotate(body.angular_velocity * dt)
         transform.translate(body.velocity * dt)
 
-    def _resolve_pairs(self, participants: List[GameObject]) -> List[Collision]:
+    @staticmethod
+    def _candidate_pairs(participants: List[GameObject]) -> List[CandidatePair]:
+        """Pairs worth testing this step, in registration order, with static boxes precomputed.
+
+        An arena is mostly static scenery: dozens of walls and obstacles,
+        two tanks, a few shells. All-against-all, 43 colliders make 903
+        pairs, and a profile showed the game spending ~7 ms per step just
+        *looking* at them (4 solver passes x 903 pairs, each re-reading
+        components and rebuilding both boxes). Two rules cut that down:
+
+        * static-static pairs (a wall and a crate) and pairs whose layers
+          never interact are dropped here, once per step, instead of in
+          every solver pass. What remains is "something moving against
+          everything else": about 80 pairs.
+        * a static collider cannot move during a step, so its box is built
+          once here and reused by every pass.
+        """
+        colliders = [game_object.get_component(ColliderComponent) for game_object in participants]
+        static_bounds = {
+            index: collider.world_bounds() for index, collider in enumerate(colliders) if collider.is_static
+        }
+        return [
+            CandidatePair(
+                first, second, colliders[i], colliders[j], static_bounds.get(i), static_bounds.get(j)
+            )
+            for (i, first), (j, second) in combinations(enumerate(participants), 2)
+            if not (i in static_bounds and j in static_bounds) and colliders[i].interacts_with(colliders[j])
+        ]
+
+    def _resolve_pairs(self, candidates: List[CandidatePair]) -> List[Collision]:
         resolved: List[Collision] = []
-        for first, second in combinations(participants, 2):
-            first_collider = first.get_component(ColliderComponent)
-            second_collider = second.get_component(ColliderComponent)
-            if first_collider.is_static and second_collider.is_static:
+        # A moving object appears in one pair per static collider, so its box
+        # is built once per pass and rebuilt only after a contact moves it.
+        moving_bounds: Dict[GameObject, Bounds] = {}
+
+        def bounds_of(game_object: GameObject, collider: ColliderComponent, static: Optional[Bounds]) -> Bounds:
+            if static is not None:
+                return static
+            if game_object not in moving_bounds:
+                moving_bounds[game_object] = collider.world_bounds()
+            return moving_bounds[game_object]
+
+        for pair in candidates:
+            first, second = pair.first, pair.second
+            first_collider, second_collider = pair.first_collider, pair.second_collider
+            # Broad phase: a cheap box test. The exact test (SAT, or pixel
+            # masks for irregular obstacles) runs only for nearby pairs.
+            first_bounds = bounds_of(first, first_collider, pair.first_static_bounds)
+            second_bounds = bounds_of(second, second_collider, pair.second_static_bounds)
+            if not first_bounds.overlaps(second_bounds):
                 continue
-            if not first_collider.interacts_with(second_collider):
-                continue
-            # Cheap box test first; the exact (SAT) test only for nearby pairs.
-            if not first_collider.world_bounds().overlaps(second_collider.world_bounds()):
-                continue
-            contact = detect_polygon_collision(first_collider.world_polygon(), second_collider.world_polygon())
+            first_shape, second_shape = first_collider.placed_shape(), second_collider.placed_shape()
+            contact = detect_collision(first_shape, second_shape)
             if contact is None:
                 continue
+            # The contact point is estimated before the response moves anything.
+            point = estimate_contact_point(first_shape, second_shape)
             if not (first_collider.is_trigger or second_collider.is_trigger):
                 resolve_contact(first, second, contact, self._restitution)
-            point = contact_point(first_collider.world_polygon(), second_collider.world_polygon())
+                moving_bounds.pop(first, None)
+                moving_bounds.pop(second, None)
             resolved.append(Collision(first, second, contact, point))
         return resolved
 

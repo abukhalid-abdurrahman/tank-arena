@@ -1,7 +1,7 @@
 """Base class of every entity that exists in a scene."""
 
 from enum import Enum, IntEnum, auto
-from typing import TYPE_CHECKING, ClassVar, Dict, Type, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Dict, Optional, Type, TypeVar
 
 import pygame
 
@@ -24,10 +24,26 @@ class GameObjectState(Enum):
 
 
 class RenderLayer(IntEnum):
-    """Drawing order between kinds of objects: lower layers are drawn first (underneath)."""
+    """Drawing order between kinds of objects: lower layers are drawn first (underneath).
 
-    PICKUPS = 0  # bonuses lie on the ground, under the tanks that drive over them
-    DEFAULT = 1  # tanks, shells, effects: drawn in the order they were added
+    The full frame, bottom to top::
+
+        ground texture       drawn by the Arena (one cached surface)
+        ground decals        drawn by the scene (track marks baked into one surface)
+        GROUND_DECORATIONS   objects lying flat on the ground
+        WORLD                walls, obstacles, tanks and shells, Y-sorted together
+        EFFECTS              explosions, smoke, sparks
+        overlay              health bars (``render_overlay``), then the scene's UI
+
+    Static environment and dynamic objects deliberately share one layer.
+    With a separate "static" layer underneath, a tank driving north of a
+    wall would be drawn *over* it. Sorted together by how far down the
+    screen each one stands, the wall in front hides the tank behind it.
+    """
+
+    GROUND_DECORATIONS = 0  # bonuses lie on the ground, under the tanks that drive over them
+    WORLD = 1  # walls, obstacles, tanks, shells: ordered by depth (see game_objects.draw_order)
+    EFFECTS = 2  # effects play above whatever caused them
 
 
 class GameObject:
@@ -47,18 +63,22 @@ class GameObject:
     Components are stored by their exact class, one per class. That keeps
     lookups O(1) and unambiguous (``get_component(SpriteComponent)``).
 
-    ``render_layer`` is a class-level declaration: a subclass states where
-    it is drawn instead of every scene managing drawing order by hand.
+    ``default_render_layer`` is a class-level declaration: a subclass states
+    where its objects are drawn instead of every scene managing drawing
+    order by hand. A single object can override it (``render_layer=``),
+    which is how a plain effect GameObject lands on the EFFECTS layer.
     """
 
-    render_layer: ClassVar[RenderLayer] = RenderLayer.DEFAULT
+    default_render_layer: ClassVar[RenderLayer] = RenderLayer.WORLD
 
     def __init__(
         self,
         position: VectorLike = (0.0, 0.0),
         rotation: float = 0.0,
         scale: VectorLike = (1.0, 1.0),
+        render_layer: Optional[RenderLayer] = None,
     ) -> None:
+        self._render_layer = self.default_render_layer if render_layer is None else render_layer
         self._components: Dict[Type[Component], Component] = {}
         self._state = GameObjectState.ACTIVE
         self._transform = self.add_component(TransformComponent(position, rotation, scale))
@@ -96,6 +116,10 @@ class GameObject:
 
     def has_component(self, component_type: Type[Component]) -> bool:
         return component_type in self._components
+
+    @property
+    def render_layer(self) -> RenderLayer:
+        return self._render_layer
 
     # --- Lifecycle state ----------------------------------------------------
 
@@ -161,6 +185,13 @@ class GameObject:
             return
         for component in self._components.values():
             component.render(surface)
+
+    def render_overlay(self, surface: pygame.Surface) -> None:
+        """Draw information that must stay readable above the whole world (e.g. a health bar)."""
+        if not self.is_active:
+            return
+        for component in self._components.values():
+            component.render_overlay(surface)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(position={tuple(self._transform.position)}, state={self._state.name})"

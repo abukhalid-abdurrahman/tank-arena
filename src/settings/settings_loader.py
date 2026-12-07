@@ -35,8 +35,17 @@ class SettingsError(Exception):
 
 def load_settings(path: Path) -> GameSettings:
     """Read, parse and validate the settings file at ``path``."""
-    raw_settings = _read_json(path)
-    return _build_section(GameSettings, raw_settings, location="")
+    return load_section(path, GameSettings)
+
+
+def load_section(path: Path, section_type: Type[SettingsSection]) -> SettingsSection:
+    """Read any JSON file described by a settings-style dataclass schema (e.g. a level file).
+
+    The same validation rules apply as for ``settings.json``: unknown keys,
+    wrong types and out-of-range values are errors that name the exact
+    entry, and defaults fill in what is left out.
+    """
+    return _build_section(section_type, _read_json(path), location="")
 
 
 def _read_json(path: Path) -> Any:

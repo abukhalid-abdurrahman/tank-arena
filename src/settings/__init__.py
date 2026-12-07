@@ -6,8 +6,8 @@ from settings.game_settings import (
     GameSettings,
     LoadingSettings,
     PlayerSettings,
-    PositionSettings,
 )
+from settings.arena_settings import ArenaSettings, ObstacleSettings
 from settings.audio_settings import AudioSettings
 from settings.bonus_settings import (
     BonusSettings,
@@ -46,6 +46,8 @@ from settings.settings_loader import SettingsError, load_settings
 
 __all__ = [
     "AmmunitionSettings",
+    "ArenaSettings",
+    "ObstacleSettings",
     "AudioSettings",
     "BonusSettings",
     "HealthBonusSettings",
@@ -76,7 +78,6 @@ __all__ = [
     "GameSettings",
     "LoadingSettings",
     "PlayerSettings",
-    "PositionSettings",
     "RoundSettings",
     "SettingsError",
     "TankSettings",

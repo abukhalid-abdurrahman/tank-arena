@@ -2,9 +2,9 @@
 
 Startup order matters, and each step depends on the previous one:
 
-1. Settings are loaded first: they are tiny (milliseconds to parse), and the
-   window resolution comes from them. A broken config fails here, before
-   any window opens.
+1. Settings and the level are loaded first: they are tiny (milliseconds to
+   parse), and the window resolution comes from them. A broken config or
+   level file fails here, before any window opens.
 2. pygame and the window are initialized; the window icon is set.
 3. The input system and the audio mixer are built from settings. Key
    names are resolved now, which needs an initialized pygame. Without an
@@ -30,7 +30,8 @@ import pygame
 import strings
 from audio.audio_mixer import AudioMixer
 from audio.mute_hotkey import MuteHotkey
-from paths import ASSETS_DIR, SETTINGS_FILE
+from arena.level_definition import LevelDefinition, load_level
+from paths import ASSETS_DIR, LEVELS_DIR, SETTINGS_FILE
 from resources.asset_catalog import WINDOW_ICON
 from resources.asset_preloader import AssetPreloader, build_preload_tasks
 from resources.errors import AssetLoadError
@@ -61,7 +62,7 @@ class EventHandler(Protocol):
     def handle_event(self, event: pygame.event.Event) -> None: ...
 
 
-def run(settings: GameSettings) -> None:
+def run(settings: GameSettings, level: LevelDefinition) -> None:
     pygame.init()
     try:
         screen = create_window(settings.display, load_window_icon(ASSETS_DIR / WINDOW_ICON))
@@ -71,7 +72,7 @@ def run(settings: GameSettings) -> None:
             settings.audio, resources, resources.get_music_path, enabled=pygame.mixer.get_init() is not None
         )
         mute_hotkey = MuteHotkey(audio, _resolve_mute_key(settings.audio.mute_key))
-        scene_manager = _build_scene_manager(settings, resources, input_system, audio, screen.get_size())
+        scene_manager = _build_scene_manager(settings, level, resources, input_system, audio, screen.get_size())
         _run_game_loop(settings, (input_system, mute_hotkey, scene_manager), input_system, scene_manager, screen)
         resources.release_all()
     finally:
@@ -82,6 +83,7 @@ def run(settings: GameSettings) -> None:
 
 def _build_scene_manager(
     settings: GameSettings,
+    level: LevelDefinition,
     resources: ResourceManager,
     input_system: InputSystem,
     audio: AudioMixer,
@@ -90,7 +92,7 @@ def _build_scene_manager(
     """Register the scene factories (Scene ID and how to build that scene) and start with loading."""
     scene_factories = {
         SceneId.MAIN_MENU: partial(MainMenuScene, resources, screen_size),
-        SceneId.BATTLE: partial(BattleScene, resources, settings.battle, input_system, screen_size, audio),
+        SceneId.BATTLE: partial(BattleScene, resources, settings.battle, input_system, screen_size, audio, level),
     }
     loading_scene = LoadingScene(
         resources=resources,
@@ -158,7 +160,9 @@ def _run_game_loop(
 def main() -> int:
     logging.basicConfig(level=logging.INFO)
     try:
-        run(load_settings(SETTINGS_FILE))
+        settings = load_settings(SETTINGS_FILE)
+        player_ids = [player.player_id for player in settings.battle.players]
+        run(settings, load_level(LEVELS_DIR / settings.battle.arena.level, player_ids))
     except (SettingsError, AssetLoadError, InputConfigurationError) as error:
         logger.error(strings.LOG_STARTUP_FAILED.format(error=error))
         return EXIT_FAILURE

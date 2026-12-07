@@ -5,6 +5,7 @@ import random
 
 from pygame.math import Vector2
 
+from arena_fixtures import OPEN_LEVEL
 from audio_fakes import make_mixer
 from bonuses.bonus import Bonus
 from bonuses.bonus_effects import BonusEffects
@@ -45,7 +46,7 @@ class Battle:
 
         def make_scene():
             return BattleScene(
-                FakeResources(), self.settings, self.input, SCREEN_SIZE, self.mixer, rng=random.Random(seed)
+                FakeResources(), self.settings, self.input, SCREEN_SIZE, self.mixer, OPEN_LEVEL, rng=random.Random(seed)
             )
 
         self.make_scene = make_scene

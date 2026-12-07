@@ -59,7 +59,9 @@ class HealthBarComponent(Component):
     def layout(self) -> HealthBarLayout:
         return health_bar_layout(self.game_object.transform.position, self._health.fraction, self._settings)
 
-    def render(self, surface: pygame.Surface) -> None:
+    def render_overlay(self, surface: pygame.Surface) -> None:
+        # Overlay, not render: a wall in front of the tank may hide the hull,
+        # but the player must still see how much health is left.
         layout = self.layout
         border = self._settings.border
         surface.fill(HEALTH_BAR_BORDER, layout.frame)

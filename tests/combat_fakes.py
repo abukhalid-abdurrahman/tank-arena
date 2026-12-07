@@ -15,6 +15,9 @@ from settings import ProjectileSettings
 FRAME_SIZE = (8, 8)
 FRAMES_PER_SHEET = 4
 SPRITE_SIZE = (256, 256)
+# Distinct colors make rendering tests readable: a red tank on green grass.
+FAKE_IMAGE_COLORS = {SpriteId.RED_TANK: (255, 0, 0), SpriteId.GRASS: (0, 160, 0)}
+DEFAULT_FAKE_COLOR = (0, 0, 255)
 TANK_MASK = (CollisionLayer.TANK, CollisionLayer.OBSTACLE, CollisionLayer.BOUNDARY, CollisionLayer.PROJECTILE)
 
 
@@ -39,7 +42,7 @@ class FakeResources:
         self.image_requests.append(image_id)
         if image_id not in self.images:
             image = pygame.Surface(SPRITE_SIZE, pygame.SRCALPHA)
-            image.fill((255, 0, 0) if image_id is SpriteId.RED_TANK else (0, 0, 255))
+            image.fill(FAKE_IMAGE_COLORS.get(image_id, DEFAULT_FAKE_COLOR))
             self.images[image_id] = image
         return self.images[image_id]
 

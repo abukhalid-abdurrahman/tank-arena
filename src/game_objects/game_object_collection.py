@@ -4,6 +4,7 @@ from typing import Iterator, List
 
 import pygame
 
+from game_objects.draw_order import in_draw_order
 from game_objects.game_object import GameObject
 
 
@@ -41,11 +42,17 @@ class GameObjectCollection:
         self._remove_destroyed()
 
     def render(self, surface: pygame.Surface) -> None:
-        # Lower render layers first; within a layer, in the order objects were
-        # added (sorted() is stable), so later ones are drawn on top. Sorting
-        # a few dozen objects per frame costs microseconds.
-        for game_object in sorted(self._game_objects, key=lambda game_object: game_object.render_layer):
+        """Draw every object by layer and depth, then every overlay above all of them.
+
+        The overlay pass runs after the whole world is drawn, so a health
+        bar is never covered by a wall or an explosion standing in front
+        of its tank.
+        """
+        ordered = in_draw_order(self._game_objects)
+        for game_object in ordered:
             game_object.render(surface)
+        for game_object in ordered:
+            game_object.render_overlay(surface)
 
     def destroy_all(self) -> None:
         """Destroy and forget every object, e.g. when the scene is left."""

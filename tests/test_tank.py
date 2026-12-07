@@ -4,6 +4,7 @@ import dataclasses
 
 import pygame
 import pytest
+from pygame.math import Vector2
 
 from audio_fakes import make_mixer
 from combat_fakes import FakeResources, RecordingLauncher, fake_frames
@@ -35,20 +36,21 @@ from input_system.actions import InputAction
 from input_system.player_input import PlayerInput
 from physics.collision_layers import CollisionLayer
 from resources.asset_catalog import MusicId, SpriteId
+from arena.level_definition import SpawnPoint
+from arena_fixtures import OPEN_LEVEL, make_level
 from scenes.battle_scene import BattleScene
-from settings import BattleSettings, CombatEffectsSettings, PlayerSettings, PositionSettings, TankSettings
+from settings import BattleSettings, CombatEffectsSettings, PlayerSettings, TankSettings
 from ui.colors import BLACK
 
 SCREEN_SIZE = (1280, 720)
 
 
-def player(player_id, sprite, x, y, direction):
-    return PlayerSettings(
-        player_id=player_id,
-        tank_sprite=sprite,
-        spawn_position=PositionSettings(x=x, y=y),
-        initial_direction_degrees=direction,
-    )
+def player(player_id, sprite):
+    return PlayerSettings(player_id=player_id, tank_sprite=sprite)
+
+
+def create_tank(factory, player_id, sprite, x, y, direction, player_input=None):
+    return factory.create(player(player_id, sprite), player_input or PlayerInput(player_id), Vector2(x, y), direction)
 
 
 def make_factory(resources=None, launcher=None):
@@ -63,7 +65,7 @@ def make_factory(resources=None, launcher=None):
 
 
 def test_tank_is_composed_of_physics_movement_combat_effects_and_presentation():
-    tank = make_factory().create(player(7, SpriteId.BLUE_TANK, 10, 20, 180), PlayerInput(7))
+    tank = create_tank(make_factory(), 7, SpriteId.BLUE_TANK, 10, 20, 180)
 
     assert tank.player_id == 7
     for component_type in (
@@ -90,36 +92,33 @@ def test_tank_is_composed_of_physics_movement_combat_effects_and_presentation():
 
 
 @pytest.mark.parametrize(
-    "settings",
-    [
-        player(1, SpriteId.BLUE_TANK, 160, 360, 90),
-        player(2, SpriteId.RED_TANK, 1120, 360, 270),
-    ],
+    "player_id, sprite, position, direction",
+    [(1, SpriteId.BLUE_TANK, (160, 360), 90), (2, SpriteId.RED_TANK, (1120, 360), 270)],
     ids=["player 1", "player 2"],
 )
-def test_factory_builds_tank_from_player_settings(settings):
+def test_factory_builds_tank_from_player_settings_at_the_given_spawn(player_id, sprite, position, direction):
     resources = FakeResources()
 
-    tank = make_factory(resources).create(settings, PlayerInput(settings.player_id))
+    tank = create_tank(make_factory(resources), player_id, sprite, *position, direction)
 
-    assert tank.player_id == settings.player_id
-    assert tuple(tank.transform.position) == (settings.spawn_position.x, settings.spawn_position.y)
-    assert tank.transform.rotation == settings.initial_direction_degrees
-    assert tank.get_component(SpriteComponent).image is resources.images[settings.tank_sprite]
+    assert tank.player_id == player_id
+    assert tuple(tank.transform.position) == position
+    assert tank.transform.rotation == direction
+    assert tank.get_component(SpriteComponent).image is resources.images[sprite]
 
 
 def test_tanks_with_the_same_sprite_share_one_image():
     factory = make_factory()
-    first = factory.create(player(1, SpriteId.BLUE_TANK, 0, 0, 0), PlayerInput(1))
-    second = factory.create(player(2, SpriteId.BLUE_TANK, 50, 50, 0), PlayerInput(2))
+    first = create_tank(factory, 1, SpriteId.BLUE_TANK, 0, 0, 0)
+    second = create_tank(factory, 2, SpriteId.BLUE_TANK, 50, 50, 0)
 
     assert first.get_component(SpriteComponent).image is second.get_component(SpriteComponent).image
 
 
-def entered_battle(input_system=None, settings=None):
+def entered_battle(input_system=None, settings=None, level=OPEN_LEVEL):
     mixer, _ = make_mixer()
     scene = BattleScene(
-        FakeResources(), settings or BattleSettings(), input_system or FakeInputSystem(), SCREEN_SIZE, mixer
+        FakeResources(), settings or BattleSettings(), input_system or FakeInputSystem(), SCREEN_SIZE, mixer, level
     )
     scene.on_enter()
     return scene
@@ -166,7 +165,7 @@ def test_player_input_drives_only_that_players_tank():
     assert tuple(player_two.transform.position) == (1120, 360)
 
 
-def test_battle_renders_both_tanks_on_black_background():
+def test_battle_renders_both_tanks_on_the_arena_floor():
     scene = entered_battle()
     surface = pygame.Surface(SCREEN_SIZE)
 
@@ -175,9 +174,21 @@ def test_battle_renders_both_tanks_on_black_background():
     # Smoothscale resamples pixels, so compare the dominant channel, not exact values.
     blue_tank_pixel = surface.get_at((160, 360))
     red_tank_pixel = surface.get_at((1120, 360))
-    assert blue_tank_pixel.b > blue_tank_pixel.r
-    assert red_tank_pixel.r > red_tank_pixel.b
-    assert surface.get_at((640, 360))[:3] == BLACK
+    floor_pixel = surface.get_at((640, 360))
+    assert blue_tank_pixel.b > max(blue_tank_pixel.r, blue_tank_pixel.g)
+    assert red_tank_pixel.r > max(red_tank_pixel.g, red_tank_pixel.b)
+    assert floor_pixel.g > max(floor_pixel.r, floor_pixel.b)
+
+
+def test_window_area_outside_a_smaller_arena_stays_black():
+    small_level = make_level(["." * 16] * 9, spawns=(SpawnPoint(1, 3, 4.5, 90), SpawnPoint(2, 13, 4.5, 270)))
+    scene = entered_battle(level=small_level)
+    surface = pygame.Surface(SCREEN_SIZE)
+
+    scene.render(surface)
+
+    assert surface.get_at((1000, 600))[:3] == BLACK
+    assert surface.get_at((320, 180)).g > 0
 
 
 def test_leaving_battle_destroys_its_tanks():
@@ -191,7 +202,7 @@ def test_leaving_battle_destroys_its_tanks():
 
 
 def test_tank_is_its_players_team_and_can_be_hit_by_projectiles():
-    tank = make_factory().create(player(2, SpriteId.RED_TANK, 0, 0, 0), PlayerInput(2))
+    tank = create_tank(make_factory(), 2, SpriteId.RED_TANK, 0, 0, 0)
 
     assert tank.get_component(TeamComponent).team_id == 2
     assert CollisionLayer.PROJECTILE in tank.get_component(ColliderComponent).mask
@@ -200,7 +211,7 @@ def test_tank_is_its_players_team_and_can_be_hit_by_projectiles():
 def test_shoot_input_fires_through_the_factorys_launcher():
     launcher = RecordingLauncher()
     player_input = PlayerInput(1)
-    tank = make_factory(launcher=launcher).create(player(1, SpriteId.BLUE_TANK, 100, 100, 90), player_input)
+    tank = create_tank(make_factory(launcher=launcher), 1, SpriteId.BLUE_TANK, 100, 100, 90, player_input)
     player_input.apply({InputAction.SHOOT: 1.0})
 
     tank.fixed_update(1 / 120)
@@ -269,7 +280,7 @@ def test_a_tank_without_health_explodes_and_leaves_the_battle_but_its_explosion_
 def test_locked_tank_ignores_its_player():
     launcher = RecordingLauncher()
     player_input = PlayerInput(1)
-    tank = make_factory(launcher=launcher).create(player(1, SpriteId.BLUE_TANK, 100, 100, 90), player_input)
+    tank = create_tank(make_factory(launcher=launcher), 1, SpriteId.BLUE_TANK, 100, 100, 90, player_input)
     player_input.apply({InputAction.SHOOT: 1.0, InputAction.MOVE: 1.0})
 
     tank.lock_controls()

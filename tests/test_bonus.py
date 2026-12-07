@@ -131,8 +131,8 @@ def test_bonus_effects_outlive_the_collected_bonus():
     assert not status.is_active(StatusEffectId.SPEED_BOOST)
 
 
-def test_bonus_is_drawn_underneath_the_default_layer():
-    assert Bonus.render_layer < RenderLayer.DEFAULT
+def test_bonus_lies_on_the_ground_underneath_the_world_layer():
+    assert Bonus.default_render_layer is RenderLayer.GROUND_DECORATIONS < RenderLayer.WORLD
 
 
 def test_negative_lifetime_is_rejected():

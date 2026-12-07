@@ -8,4 +8,6 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ASSETS_DIR = PROJECT_ROOT / "assets"
-SETTINGS_FILE = PROJECT_ROOT / "config" / "settings.json"
+CONFIG_DIR = PROJECT_ROOT / "config"
+SETTINGS_FILE = CONFIG_DIR / "settings.json"
+LEVELS_DIR = CONFIG_DIR / "levels"

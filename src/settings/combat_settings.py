@@ -137,7 +137,12 @@ class CombatEffectsSettings:
             effects=(EffectId.LARGE_SMOKE, EffectId.LARGE_EXPLOSION), sound=SoundId.EXPLOSION
         )
     )
-
+    # A crate or barrel shot to pieces: smaller than a tank's explosion.
+    obstacle_destroyed: EffectBurstSettings = field(
+        default_factory=lambda: EffectBurstSettings(
+            effects=(EffectId.SMOKE, EffectId.EXPLOSION), sound=SoundId.EXPLOSION
+        )
+    )
     # A bonus picked up by a tank.
     bonus_collected: EffectBurstSettings = field(
         default_factory=lambda: EffectBurstSettings(effects=(EffectId.BULLET_IMPACT,), sound=SoundId.BONUS_PICKUP)

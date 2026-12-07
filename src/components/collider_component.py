@@ -8,7 +8,7 @@ from components.component import Component
 from components.rigid_body_component import RigidBodyComponent
 from physics.collision_detection import Bounds, polygon_bounds
 from physics.collision_layers import CollisionLayer, combine_layers
-from physics.shapes import Polygon, RectangleShape
+from physics.shapes import CollisionShape, PlacedShape, Polygon
 
 
 class ColliderComponent(Component):
@@ -27,11 +27,15 @@ class ColliderComponent(Component):
     physics system never pushes anything apart because of it. Projectiles
     are triggers: a shell must not shove a tank, it reports the hit and
     lets combat code decide what happens.
+
+    The shape is a rectangle for almost everything and a pixel mask for
+    irregular obstacles (see ``physics.shapes``); the component treats both
+    alike, and the PhysicsSystem picks the matching overlap test.
     """
 
     def __init__(
         self,
-        shape: RectangleShape,
+        shape: CollisionShape,
         layer: CollisionLayer,
         mask: Iterable[CollisionLayer],
         offset: Vector2 = Vector2(),
@@ -60,7 +64,12 @@ class ColliderComponent(Component):
         transform = self.game_object.transform
         return transform.position + self.offset.rotate(transform.rotation)
 
+    def placed_shape(self) -> PlacedShape:
+        """The shape at its current world pose, for the narrow-phase test."""
+        return PlacedShape(self.shape, self.world_center(), self.game_object.transform.rotation)
+
     def world_polygon(self) -> Polygon:
+        """The shape's outline (for a pixel mask: its bounding rectangle) in world space."""
         return self.shape.world_polygon(self.world_center(), self.game_object.transform.rotation)
 
     def world_bounds(self) -> Bounds:

@@ -148,12 +148,7 @@ def test_zero_minimum_duration_is_allowed(tmp_path):
 
 
 def player_entry(player_id, sprite="BLUE_TANK"):
-    return {
-        "player_id": player_id,
-        "tank_sprite": sprite,
-        "spawn_position": {"x": 100, "y": 200},
-        "initial_direction_degrees": 90,
-    }
+    return {"player_id": player_id, "tank_sprite": sprite}
 
 
 def test_project_settings_configure_blue_and_red_players():
@@ -171,7 +166,6 @@ def test_player_list_is_loaded_with_sprite_names_mapped_to_enum(tmp_path):
     first, second = load_settings(path).battle.players
 
     assert (first.tank_sprite, second.tank_sprite) == (SpriteId.BLUE_TANK, SpriteId.RED_TANK)
-    assert (second.spawn_position.x, second.spawn_position.y) == (100.0, 200.0)
 
 
 @pytest.mark.parametrize(
@@ -195,10 +189,21 @@ def test_player_list_is_loaded_with_sprite_names_mapped_to_enum(tmp_path):
             id="duplicate player ids",
         ),
         pytest.param(
-            {"players": [player_entry(1), {**player_entry(2), "initial_direction_degrees": 400}]},
-            "battle.players[1].initial_direction_degrees' must be <= 360",
-            id="direction above full turn",
+            {"players": [player_entry(1), {**player_entry(2), "spawn_position": {"x": 1, "y": 2}}]},
+            "Unknown setting(s) in 'battle.players[1]': spawn_position",
+            id="spawn points belong to the level",
         ),
+        pytest.param(
+            {"arena": {"crate": {"sprite": "CRATE", "collider_kind": "CIRCLE"}}},
+            "battle.arena.crate.collider_kind' must be one of",
+            id="unknown obstacle collider kind",
+        ),
+        pytest.param(
+            {"arena": {"pixel_mask_alpha_threshold": 255}},
+            "battle.arena.pixel_mask_alpha_threshold' must be <= 254",
+            id="alpha threshold keeps no pixel",
+        ),
+        pytest.param({"arena": {"three_rocks": {"sprite": "THREE_ROCKS", "size": 0}}}, "battle.arena.three_rocks.size' must be >=", id="zero obstacle size"),
         pytest.param({"tank": {"scale": 0}}, "battle.tank.scale' must be >= 0.05", id="zero tank scale"),
         pytest.param({"physics": {"update_rate_hz": 0}}, "battle.physics.update_rate_hz' must be >=", id="zero physics rate"),
         pytest.param({"physics": {"max_substeps": 0}}, "battle.physics.max_substeps' must be >= 1", id="no substeps"),

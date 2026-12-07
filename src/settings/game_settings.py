@@ -21,6 +21,7 @@ from typing import Tuple
 
 import strings
 from resources.asset_catalog import SpriteId
+from settings.arena_settings import ArenaSettings
 from settings.audio_settings import AudioSettings
 from settings.bonus_settings import BonusSettings
 from settings.combat_settings import CombatEffectsSettings
@@ -43,11 +44,6 @@ MIN_ANIMATION_STEP_INTERVAL = 0.05
 # Tanks Arena is a two-player game.
 PLAYER_COUNT = 2
 
-# Directions are compass-style degrees: 0 = up, 90 = right, clockwise.
-FULL_TURN_DEGREES = 360.0
-DIRECTION_UP = 0.0
-DIRECTION_RIGHT = 90.0
-DIRECTION_LEFT = 270.0
 
 
 @dataclass(frozen=True)
@@ -71,44 +67,28 @@ class LoadingSettings:
 
 
 @dataclass(frozen=True)
-class PositionSettings:
-    """A point in world coordinates (pixels; origin at the top-left, y grows downward)."""
-
-    x: float = bounded(0.0, minimum=0.0)
-    y: float = bounded(0.0, minimum=0.0)
-
-
-@dataclass(frozen=True)
 class PlayerSettings:
-    """Everything that differs between players. The Tank class itself stays player-agnostic."""
+    """Everything that differs between players. The Tank class itself stays player-agnostic.
+
+    Where a player's tank starts is not here: spawn points belong to the
+    level being played (``config/levels``), so each arena places its tanks.
+    """
 
     player_id: int = bounded(1, minimum=1)
     tank_sprite: SpriteId = SpriteId.BLUE_TANK
-    spawn_position: PositionSettings = field(default_factory=PositionSettings)
-    # Degrees clockwise from "up"; the tank sprites are drawn facing up.
-    initial_direction_degrees: float = bounded(DIRECTION_UP, minimum=0.0, maximum=FULL_TURN_DEGREES)
 
 
 DEFAULT_PLAYERS = (
-    PlayerSettings(
-        player_id=1,
-        tank_sprite=SpriteId.BLUE_TANK,
-        spawn_position=PositionSettings(x=160.0, y=360.0),
-        initial_direction_degrees=DIRECTION_RIGHT,
-    ),
-    PlayerSettings(
-        player_id=2,
-        tank_sprite=SpriteId.RED_TANK,
-        spawn_position=PositionSettings(x=1120.0, y=360.0),
-        initial_direction_degrees=DIRECTION_LEFT,
-    ),
+    PlayerSettings(player_id=1, tank_sprite=SpriteId.BLUE_TANK),
+    PlayerSettings(player_id=2, tank_sprite=SpriteId.RED_TANK),
 )
 
 
 @dataclass(frozen=True)
 class BattleSettings:
-    """Setup of a battle: physics, tanks, combat effects, rounds, bonuses and one entry per player."""
+    """Setup of a battle: arena, physics, tanks, combat effects, rounds, bonuses and one entry per player."""
 
+    arena: ArenaSettings = field(default_factory=ArenaSettings)
     physics: PhysicsSettings = field(default_factory=PhysicsSettings)
     tank: TankSettings = field(default_factory=TankSettings)
     effects: CombatEffectsSettings = field(default_factory=CombatEffectsSettings)

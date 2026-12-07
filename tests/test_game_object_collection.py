@@ -106,10 +106,10 @@ class DrawOrderRecorder(Component):
 
 
 class Pickup(GameObject):
-    render_layer = RenderLayer.PICKUPS
+    default_render_layer = RenderLayer.GROUND_DECORATIONS
 
 
-def test_lower_render_layers_are_drawn_first_then_insertion_order():
+def test_lower_render_layers_are_drawn_first_then_insertion_order_at_equal_depth():
     drawn = []
     collection = GameObjectCollection()
     for name, kind in (("tank", GameObject), ("bonus", Pickup), ("shell", GameObject), ("late bonus", Pickup)):

@@ -9,7 +9,7 @@ from components.animation_component import AnimationComponent
 from effects.animation import AnimationClip
 from effects.effect_id import EffectId
 from effects.effect_images import scale_frames_to_largest
-from game_objects.game_object import GameObject
+from game_objects.game_object import GameObject, RenderLayer
 from resources.animation_atlas import layout_for
 from resources.asset_catalog import AnimationSheetId
 from settings import CombatEffectsSettings, EffectSettings
@@ -45,7 +45,11 @@ class EffectFactory:
     def create(self, effect_id: EffectId, position: Vector2, direction_degrees: float = 0.0) -> GameObject:
         """A new self-destroying effect at ``position`` plus the effect's configured offset."""
         offset = self._settings.effect(effect_id).offset
-        effect = GameObject(position=Vector2(position) + Vector2(offset.x, offset.y), rotation=direction_degrees)
+        effect = GameObject(
+            position=Vector2(position) + Vector2(offset.x, offset.y),
+            rotation=direction_degrees,
+            render_layer=RenderLayer.EFFECTS,
+        )
         effect.add_component(AnimationComponent(self._clips[effect_id]))
         return effect
 
