@@ -33,7 +33,7 @@ from settings.input_settings import (
     PlayerInputSettings,
 )
 from settings.physics_settings import ColliderSettings, OffsetSettings, PhysicsSettings
-from settings.round_settings import RoundSettings
+from settings.round_settings import MatchSettings, RoundSettings
 from settings.tank_settings import (
     DustSettings,
     EngineSoundSettings,
@@ -77,6 +77,7 @@ __all__ = [
     "DisplaySettings",
     "GameSettings",
     "LoadingSettings",
+    "MatchSettings",
     "PlayerSettings",
     "RoundSettings",
     "SettingsError",

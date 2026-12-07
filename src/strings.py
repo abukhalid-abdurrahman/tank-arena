@@ -41,6 +41,7 @@ LOG_STARTUP_FAILED = "Tanks Arena failed to start: {error}"
 # --- Scenes ----------------------------------------------------------------
 LOADING_TEXT = "Loading"
 SCENE_NOT_REGISTERED = "No scene registered for id {scene_id!r}"
+SCENE_NOT_ENTERED = "The scene's {part} exists only after the scene has been entered."
 
 # --- Game objects ------------------------------------------------------------
 COMPONENT_ALREADY_ATTACHED = "{component} is already attached to a game object."
@@ -81,6 +82,10 @@ ROUND_PLAYER_WINS = "PLAYER {player_id} WINS"
 ROUND_DRAW = "DRAW"
 ROUND_NEXT_IN = "NEXT ROUND IN {seconds}"
 ROUND_UNKNOWN_PLAYER = "Player {player_id} is not taking part in this round."
+PHASE_TRANSITION_INVALID = "{machine} cannot go from {current} to {requested}."
+SETTINGS_START_DELAY_TOO_SHORT = (
+    "'battle.match.start_delay' ({start_delay}) must be at least 'battle.rounds.countdown_duration' ({countdown})."
+)
 
 # --- Levels and arena --------------------------------------------------------
 LEVEL_ROWS_UNEVEN = "every row of 'tiles' must have {columns} cells, row {row} has {actual}"

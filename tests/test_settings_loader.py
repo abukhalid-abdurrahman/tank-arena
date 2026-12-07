@@ -7,7 +7,7 @@ from bonuses.bonus_type import BonusType
 from paths import SETTINGS_FILE
 from physics.collision_layers import CollisionLayer
 from resources.asset_catalog import SoundId, SpriteId
-from settings import DisplaySettings, GameSettings, LoadingSettings, SettingsError, load_settings
+from settings import BattleSettings, DisplaySettings, GameSettings, LoadingSettings, SettingsError, load_settings
 
 
 def write_settings(directory: Path, content: object) -> Path:
@@ -425,9 +425,34 @@ def test_round_and_health_bar_sections_are_loaded(tmp_path):
     assert (bar.width, bar.offset, bar.low_health_fraction) == (80, 60, 0.5)
 
 
+def test_match_rules_and_round_countdown_are_loaded(tmp_path):
+    battle = {"match": {"total_rounds": 3, "start_delay": 6.0}, "rounds": {"countdown_duration": 2.5}}
+
+    loaded = load_settings(write_settings(tmp_path, {"battle": battle})).battle
+
+    assert (loaded.match.total_rounds, loaded.match.start_delay, loaded.rounds.countdown_duration) == (3, 6.0, 2.5)
+
+
+def test_by_default_a_match_is_five_rounds_and_starts_a_little_slower_than_a_round():
+    battle = BattleSettings()
+
+    assert battle.match.total_rounds == 5
+    assert battle.match.start_delay > battle.rounds.countdown_duration
+
+
 @pytest.mark.parametrize(
     ("battle", "expected_message"),
     [
+        pytest.param({"match": {"total_rounds": 0}}, "match.total_rounds' must be >= 1", id="no rounds"),
+        pytest.param({"match": {"start_delay": -1}}, "match.start_delay' must be >= 0", id="negative start delay"),
+        pytest.param(
+            {"match": {"start_delay": 2.0}, "rounds": {"countdown_duration": 3.0}},
+            "'battle.match.start_delay' (2.0) must be at least 'battle.rounds.countdown_duration' (3.0)",
+            id="start delay shorter than the countdown",
+        ),
+        pytest.param(
+            {"rounds": {"countdown_duration": -1}}, "rounds.countdown_duration' must be >= 0", id="negative countdown"
+        ),
         pytest.param(
             {"rounds": {"ending_duration": -1}}, "rounds.ending_duration' must be >= 0", id="negative ending"
         ),

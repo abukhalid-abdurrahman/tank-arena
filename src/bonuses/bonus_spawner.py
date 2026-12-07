@@ -40,8 +40,9 @@ class BonusSpawner:
     Randomness comes from an injected ``random.Random``, so tests (and
     replays) can make every choice deterministic.
 
-    One spawner per round: the battle scene is rebuilt for each round, so
-    a new round always starts with a fresh schedule and no old bonuses.
+    One spawner per round: the Battlefield creates it when a round's fight
+    starts and drops it (after ``remove_all``) when the fight stops, so a
+    new round always starts with a fresh schedule and no old bonuses.
     """
 
     def __init__(

@@ -1,7 +1,7 @@
-"""The Arena: the battlefield of one round, built from a level definition."""
+"""The Arena: the static battlefield of a match, built from a level definition."""
 
 from dataclasses import dataclass
-from typing import Callable, Optional, Tuple
+from typing import Callable, List, Optional, Tuple
 
 import pygame
 from pygame.math import Vector2
@@ -62,11 +62,11 @@ class Arena:
     GameObjectCollection keeps drawing. That keeps the Arena from becoming
     a God object that owns the whole game.
 
-    Lifetime: one Arena per round, like the scene that owns it. Its objects
-    are ordinary scene objects, so the scene's normal cleanup removes them,
-    and a new round builds a fresh, untouched arena (crates that were shot
-    are back). ``populate`` refuses to run twice, so walls can never be
-    duplicated.
+    Lifetime: one Arena per match. Walls and rocks are created once and
+    stay for every round. Crates and barrels that were shot are put back
+    between rounds by ``restore_obstacles``, which re-creates only the
+    destroyed ones at their own cells. ``populate`` refuses to run twice,
+    so walls can never be duplicated.
 
     Every prepared image is made once per arena: the floor, the eleven wall
     pieces, one image per obstacle kind and one pixel mask for the rocks.
@@ -84,8 +84,11 @@ class Arena:
         ground = level.ground
         self._floor = tile_texture(images(ground.sprite), level.pixel_size, ground.texture_size)
         self._wall_pieces = cut_wall_pieces(images(WALL_TILESET), level.tile_size)
-        self._obstacles = ObstacleFactory(settings, images, on_obstacle_destroyed)
-        self._objects: Tuple[GameObject, ...] = ()
+        self._obstacle_factory = ObstacleFactory(settings, images, on_obstacle_destroyed)
+        self._walls: Tuple[GameObject, ...] = ()
+        # One entry per obstacle of the level, in the level's order, so the
+        # obstacle at index i always belongs to ``level.obstacles[i]``.
+        self._obstacles: List[GameObject] = []
 
     @property
     def level(self) -> LevelDefinition:
@@ -101,22 +104,40 @@ class Arena:
 
     @property
     def objects(self) -> Tuple[GameObject, ...]:
-        """The walls and obstacles this arena created (destroyed ones included until the round ends)."""
-        return self._objects
+        """The walls and the current obstacles (one destroyed this round stays listed until restored)."""
+        return (*self._walls, *self._obstacles)
 
     def populate(self, spawn: SpawnFunction) -> Tuple[GameObject, ...]:
         """Create every wall and obstacle of the level, through the scene's ``spawn``."""
-        if self._objects:
+        if self._walls or self._obstacles:
             raise RuntimeError(strings.ARENA_ALREADY_POPULATED)
         level, settings = self._level, self._settings
         walls = level.wall_cells
         scenery = [
             *build_wall_segments(walls, self._wall_pieces, level.tile_size),
             *build_walls(walls, level.tile_size, settings.wall_layer, settings.wall_mask),
-            *(self._obstacles.create(kind, level.cell_center(cell)) for kind, cell in level.obstacles),
         ]
-        self._objects = tuple(spawn(game_object) for game_object in scenery)
-        return self._objects
+        self._walls = tuple(spawn(game_object) for game_object in scenery)
+        self._obstacles = [spawn(self._create_obstacle(index)) for index in range(len(level.obstacles))]
+        return self.objects
+
+    def restore_obstacles(self, spawn: SpawnFunction) -> Tuple[GameObject, ...]:
+        """Put back every obstacle destroyed since the last call; return the new ones.
+
+        Walls and surviving obstacles are left untouched (no duplicates, no
+        rebuilding); only the destroyed crates and barrels come back, fresh
+        and at full health.
+        """
+        restored = []
+        for index, obstacle in enumerate(self._obstacles):
+            if obstacle.is_destroyed:
+                self._obstacles[index] = spawn(self._create_obstacle(index))
+                restored.append(self._obstacles[index])
+        return tuple(restored)
+
+    def _create_obstacle(self, index: int) -> GameObject:
+        kind, cell = self._level.obstacles[index]
+        return self._obstacle_factory.create(kind, self._level.cell_center(cell))
 
     def render_floor(self, surface: pygame.Surface) -> None:
         surface.blit(self._floor, (0, 0))

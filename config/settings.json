@@ -279,7 +279,12 @@
         "sound": "BONUS_PICKUP"
       }
     },
+    "match": {
+      "total_rounds": 5,
+      "start_delay": 5.0
+    },
     "rounds": {
+      "countdown_duration": 3.0,
       "ending_duration": 1.5,
       "result_duration": 3.0,
       "victory_sound": "VICTORY",

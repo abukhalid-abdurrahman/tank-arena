@@ -40,11 +40,16 @@ Implemented so far:
   explosion, smoke, and firing and impact sounds. A health bar above each
   tank shows its remaining health. A tank with no health left explodes and
   leaves the battle.
-- Rounds: the last tank standing wins (both destroyed in the same frame is a
-  draw). Controls lock, the explosion plays out, the result (`PLAYER 1 WINS`,
-  `PLAYER 2 WINS` or `DRAW`) is shown with a countdown and a victory or draw
-  jingle, and the next round starts automatically from a clean state. There
-  is no match score or best-of-N.
+- Match of five rounds, fully automatic: a start delay, then per round a
+  countdown (tanks locked at their spawn points), the fight, and the result.
+  The last tank standing wins the round and a point (both destroyed in the
+  same frame is a draw, no points). Controls lock, the explosion plays out,
+  the result (`PLAYER 1 WINS`, `PLAYER 2 WINS` or `DRAW`) is shown with a
+  countdown and a victory or draw jingle, and the next round resets tanks,
+  shells, bonuses, crates and track marks while the walls stay. After the
+  fifth round the match is over (most points wins, equal points is a draw)
+  and nothing restarts. Scores and the result are available through
+  `MatchManager`; there is no score or victory screen yet.
 - Bonuses: health, speed, shield and weapon (ammunition) pickups appear at
   random free spots during a round, are collected by driving over them and
   expire if nobody takes them. Speed and shield are timed effects; a shield
@@ -81,7 +86,8 @@ tanks-arena/
 │   ├── physics/            # shapes (box, pixel mask), SAT + mask detection, narrow phase, response, layers, bounds, PhysicsSystem
 │   ├── audio/              # AudioMixer (sound effects, loops, music, volumes, mute), mute hotkey
 │   ├── combat/             # cooldown, muzzle pose, launch contract, impact event, damage eligibility
-│   ├── rounds/             # RoundReferee (who won), RoundLifecycle (round phases and timing)
+│   ├── rounds/             # PhaseMachine, RoundReferee, RoundLifecycle, Scoreboard, MatchManager
+│   ├── battle/             # Battlefield: the live world of a match and its reset between rounds
 │   ├── arena/              # LevelDefinition, wall autotiling and merging, obstacles, ground, Arena
 │   ├── bonuses/            # BonusType, Bonus entity, BonusEffects (rules), BonusFactory, BonusSpawner
 │   ├── status/             # Stat, StatusEffect: timed stat multipliers (speed boost, shield)
@@ -211,12 +217,20 @@ shot to pieces: smoke and explosion, sound `EXPLOSION`) and
 `bonus_collected` (a spark, sound `BONUS_PICKUP`) are *effect bursts*. Each lists which
 effects to spawn, drawn in order (`EffectId` names), and which `sound` to play.
 
+### Match (`battle.match` section)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `total_rounds` | 5 | rounds per match (≥ 1); all of them are always played |
+| `start_delay` | 5.0 | seconds from the arena being ready until the first round's countdown; must be ≥ `rounds.countdown_duration` |
+
 ### Rounds (`battle.rounds` section)
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
+| `countdown_duration` | 3.0 | seconds tanks wait at their spawn points, controls locked, before each round's fight |
 | `ending_duration` | 1.5 | seconds from the deciding hit until the result appears (explosion plays out, survivor rolls to a stop) |
-| `result_duration` | 3.0 | seconds the result is shown before the next round starts |
+| `result_duration` | 3.0 | the round transition delay: seconds the result is shown before the next round is prepared |
 | `victory_sound` / `draw_sound` | `VICTORY` / `DEFEAT` | `SoundId` played when the result appears |
 
 ### Bonuses (`battle.bonuses` section)
@@ -435,8 +449,8 @@ adding one dataclass field there; the loader validates it automatically.
   and equal depths keep insertion order (no flicker). Health bars use
   `render_overlay`, so a wall in front of a tank never hides its health.
 - **Runtime creation**: objects created during play (shells, effects,
-  bonuses) are built by their factory and registered through the scene's
-  single `_spawn` function: into the object collection (update, render,
+  bonuses) are built by their factory and registered through the
+  Battlefield's single `spawn` function: into the object collection (update, render,
   cleanup) and, if they have a collider, into physics. Both registrations
   ignore duplicates. Objects added during an update start updating on the
   next frame; destroyed objects leave physics at the next step and the
@@ -496,7 +510,7 @@ consumers: get_axis(MOVE), is_pressed(SHOOT), subscribe(listener)
 ## Physics
 
 ```
-BattleScene.update(dt)
+Battlefield.update(dt)          (called by BattleScene.update, before MatchManager.update)
  ├─ FixedTimestep.advance(dt) → N steps of 1/update_rate_hz (capped at max_substeps)
  │    for each step:
  │      game_objects.fixed_update(step)   ← TankMovementComponent sets velocity
@@ -600,8 +614,8 @@ PhysicsSystem.step → shell's trigger collider touches something → Projectile
 - **Destruction**: `DestructibleComponent` turns "health depleted" into
   "destroy the owner" and publishes `Destroyed` (last position, attacker),
   exactly once. The tank leaves physics and the scene, its engine stops and
-  its health bar disappears with it. The Battle scene forwards `Destroyed`
-  to `CombatEffects` (explosion) and to the round (elimination).
+  its health bar disappears with it. The Battlefield forwards `Destroyed`
+  to `CombatEffects` (explosion) and, for a tank, to the match (elimination).
 - **Health bar**: `HealthBarComponent` reads the sibling `HealthComponent`
   each time it draws. Its geometry is a pure function
   (`health_bar_layout`): centered above the tank, offset straight up the
@@ -677,38 +691,69 @@ gameplay listeners   EngineSoundComponent (motion), WeaponSoundComponent (Shot),
   smoothed "effort" (speed or turning rate). Pygame can't change pitch at
   runtime, so effort is expressed through volume.
 
-## Rounds
+## Match and rounds
 
 ```
-FIGHTING ──(referee: one or no player left, judged once per frame)──▶ ENDING
-ENDING   ──(ending_duration)──▶ RESULT ──(result_duration)──▶ FINISHED → next round
+Match:  INITIALIZING ─start()─▶ PREPARING ─(start_delay)─▶ IN_PROGRESS ─(last round finished)─▶ FINISHED
+                                                              │  ▲                              │
+                                       round FINISHED ─(result_duration)─▶ next round      rematch() (not wired)
+Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(countdown_duration)─▶ PLAYING
+        PLAYING ─(referee: one or no player left, judged once per frame)─▶ ENDING ─(ending_duration)─▶ FINISHED
 ```
 
-- **`RoundReferee`** knows only player ids. `eliminate(player_id)` records
-  a knock-out; `resolve()` declares the outcome (winner or draw) exactly
-  once. Eliminations are collected during the frame's physics steps and
-  judged after them, so two tanks destroyed in the same frame are a draw.
-- **`RoundLifecycle`** is a small state machine (`RoundPhase` enum, timed
-  phases declared in a table). `update` returns the phase just entered; it
-  never touches tanks, sound or the screen.
-- **`BattleScene`** reacts to phases through a table: ENDING locks every
-  tank's controls (`Tank.lock_controls`: no steering or shooting; the tank
-  coasts to a stop) and removes shells still in flight, so nobody can be hurt
-  any more. RESULT shows `RoundResultBanner` (`round_result.png`, text in
-  Press Start 2P, a countdown) and plays the victory or draw sound. FINISHED
-  returns `SceneId.BATTLE`.
-- **Restart = a fresh Battle scene.** The SceneManager already builds every
-  scene from its factory, and `on_exit` destroys the old round's objects:
-  shells, effects, engine loops and subscriptions go with them. Health,
-  ammunition, cooldowns, positions and track marks all start from
-  configuration again, and no list of fields to reset can go stale. The
-  music keeps playing because both scenes declare the same track.
+| Class | Responsibility | Knows nothing about |
+|-------|----------------|---------------------|
+| `PhaseMachine` | current phase, the transition table, timed phases, a clock that restarts on every change | what the phases mean |
+| `RoundReferee` | who is still in the round; declares the outcome once | tanks, time |
+| `RoundLifecycle` | one round's phases; tells the stage when to reset, start and stop combat | tanks, scores |
+| `Scoreboard` | points per player, read-only view, final result | rounds, time |
+| `MatchManager` | round count, transition delay, scoring, final result, rematch | tanks, physics, drawing |
+| `Battlefield` (`RoundStage`) | *how* to reset the world and switch combat on and off | rounds, scores |
+| `BattleScene` | builds the three above, forwards eliminations, frame order, result banner | match rules |
+
+- **Explicit states, one source of truth.** Each phase is an enum member
+  and every legal move is listed in a transition table: `PhaseMachine.enter`
+  raises `PhaseTransitionError` for anything else (starting a match twice,
+  a rematch before the match ended). FINISHED rounds have no way out, so a
+  round is scored exactly once. "Can players fight?" is
+  `MatchManager.is_combat_active`: the match is IN_PROGRESS and its round is
+  PLAYING. Entering PLAYING calls `start_combat`, entering ENDING calls
+  `stop_combat`; nothing else switches gameplay on or off.
+- **Non-blocking time.** All delays are phase timeouts advanced by the
+  frame's delta time; there is no `sleep`. The clock restarts on each phase
+  change, and at most one phase changes per update, so a long frame cannot
+  skip a phase or carry time over into the next one. Tests drive it with
+  exact frame times.
+- **Simultaneous deaths.** Eliminations are collected during the frame's
+  physics steps and judged once, in `MatchManager.update`, which the scene
+  calls *after* `Battlefield.update`. Two tanks destroyed in the same frame
+  are a draw. Eliminations outside PLAYING are ignored.
+- **Scores** live only in the `Scoreboard`, created per match: a round
+  restart cannot touch them. Readers get a read-only mapping
+  (`MatchManager.scores`); `MatchManager.result` holds the final
+  `MatchResult` (winner or draw, scores) once FINISHED. All rounds are
+  played even when the match is already decided.
+- **Round reset is done by each subsystem** (`Battlefield.prepare_round`):
+  old tanks and shells are destroyed and fresh tanks are built by the
+  `TankFactory` at the spawn poses checked when the match began (full
+  health and ammunition, ready weapon, no velocity, no status effects,
+  controls locked); bonuses go with their spawner (a fresh one comes with
+  the next fight); `Arena.restore_obstacles` re-creates only the crates and
+  barrels that were shot; `GroundDecals.clear` wipes track marks. Walls and
+  rocks are never rebuilt. Explosions and smoke are left to finish by
+  themselves.
+- **Presentation listens.** `MatchManager` reports each finished round
+  through `on_round_finished`; the scene shows `RoundResultBanner` and plays
+  the victory or draw sound. The banner's "next round in" line uses
+  `MatchManager.time_until_next_round` and is left out after the last round.
+- **Rematch**: `MatchManager.rematch()` (only from FINISHED) resets scores
+  and rounds and starts again with the start delay. Nothing calls it yet.
 
 ## Bonuses
 
 ```
-BonusSpawner (round FIGHTING only) ── free spot? PhysicsSystem.overlapping
-   └─ BonusFactory.create → Bonus (sprite + trigger collider + BonusComponent) → scene _spawn
+BonusSpawner (round PLAYING only) ── free spot? PhysicsSystem.overlapping
+   └─ BonusFactory.create → Bonus (sprite + trigger collider + BonusComponent) → Battlefield.spawn
 PhysicsSystem.step → tank overlaps bonus trigger → BonusComponent.on_collision
    │  state AVAILABLE?  BonusEffects.apply(type, tank) used it up?
    │  → state COLLECTED, bonus destroyed (leaves physics and rendering)
@@ -756,10 +801,11 @@ PhysicsSystem.step → tank overlaps bonus trigger → BonusComponent.on_collisi
   bonuses with the collider grown by `clearance`. At most `spawn_attempts`
   spots are tried. Randomness comes from an injected `random.Random`, so
   tests are deterministic.
-- **Rounds**: the spawner only runs while the round is FIGHTING. When the
-  round is decided, the remaining bonuses are removed and every tank's
-  effects are cleared. The next round is a fresh scene: a new spawner, no
-  bonuses, tanks at their base values.
+- **Rounds**: the Battlefield creates a spawner when a round's fight
+  starts and drops it when the fight stops, so bonuses only appear while
+  the round is PLAYING. When the round is decided, the remaining bonuses
+  are removed and every tank's effects are cleared. The next fight gets a
+  new spawner (a fresh schedule) and fresh tanks at their base values.
 
 ## Arena and levels
 
@@ -768,13 +814,13 @@ config/levels/twin_forts.json ── load_level (schema validation, spawns per p
    ▼
 LevelDefinition (pure data: grid, spawns, ground)
    ▼
-Arena (one per round, built in BattleScene.on_enter)
+Arena (one per match, built by the Battlefield)
  ├─ floor: ground texture baked into one surface
  ├─ walls: autotile → WallSegment per row run (drawn)   merge → Wall blocks (collide)
  ├─ obstacles: ObstacleFactory → Obstacle (sprite + box or pixel-mask collider [+ health])
  ├─ bounds: WorldBounds from the level size
  └─ spawn poses, checked with PhysicsSystem.overlapping
-         ▼ everything enters the battle through the scene's _spawn
+         ▼ everything enters the battle through Battlefield.spawn
 ```
 
 - **Level ≠ Arena ≠ game objects.** `LevelDefinition` is data and knows no
@@ -800,9 +846,10 @@ Arena (one per round, built in BattleScene.on_enter)
 - **Spawn points live in the level**, in grid units, so a level stays valid
   if its tile size changes. The shipped level is a mirror image (a test
   checks it), so both players start with the same cover and the same paths.
-- **Round restart**: the arena is part of the Battle scene, which is rebuilt
-  every round, so crates that were shot are back and nothing is duplicated
-  (`populate` refuses to run twice).
+- **Round restart**: the arena is built once per match and its walls stay.
+  Before each round `restore_obstacles` re-creates only the destroyed
+  crates and barrels, at their own cells; `populate` refuses to run twice,
+  so nothing is ever duplicated.
 
 ## Architectural decisions
 
@@ -867,13 +914,27 @@ Arena (one per round, built in BattleScene.on_enter)
   SceneManager applies it. That avoids restarting music in `update` and
   duplicating transition logic in every scene.
 - **Round rules apart from health and physics.** Health reports, destruction
-  destroys, the referee decides, the scene reacts. None of them restarts
+  destroys, the referee decides, the match scores. None of them restarts
   anything by itself, and the rules are tested with plain player ids.
-- **Restart by rebuilding the scene, not by resetting fields.** Re-entering
-  Battle costs a few milliseconds of setup (shared effect images are rebuilt)
-  but guarantees a clean round. Resetting each system by hand would be
-  faster, but every new feature would add one more thing to remember to
-  reset.
+- **One scene per match, not per round.** Earlier, each round was a fresh
+  Battle scene, which made resets automatic but could not keep a score and
+  rebuilt the walls every round. Now the scene lives for the whole match,
+  and between rounds only round-specific things are reset, each by the
+  subsystem that owns it.
+- **Tanks are rebuilt, not reset field by field.** A destroyed tank has
+  already left the world, so it has to be built again anyway. Building the
+  survivor again too keeps one code path, and every component starts from
+  configuration by construction, so no `reset` method can be forgotten when
+  a component is added. The cost is one tank construction per player per
+  round (shared images are prepared once by the `TankFactory`).
+- **One small `PhaseMachine` for both the match and the round.** Two
+  hand-written timers would drift apart; a full state-pattern class per
+  phase would be heavy for phases that only wait. A table of transitions and
+  timeouts is short and easy to read.
+- **`RoundStage` is a Protocol.** The round and match depend on three
+  methods (`prepare_round`, `start_combat`, `stop_combat`), not on the
+  Battlefield class, so their tests use a recording fake and the rounds
+  package never imports pygame (an architecture test checks this).
 - **The health bar polls instead of subscribing.** It is drawn every frame
   anyway, and reading two numbers needs no subscription to keep in sync or
   release.
@@ -882,7 +943,7 @@ Arena (one per round, built in BattleScene.on_enter)
   That makes expiry trivially correct and keeps configuration immutable.
   A general modifier framework (additive modifiers, priorities, stacking
   rules) was left out: two multiplicative stats cover every bonus.
-- **No generic `ObjectFactory`.** The scene's `_spawn` already is the one
+- **No generic `ObjectFactory`.** `Battlefield.spawn` already is the one
   registration point, and per-kind factories (`ProjectileFactory`,
   `EffectFactory`, `BonusFactory`, `TankFactory`) each build one kind of
   object. A generic factory would only add an indirection.

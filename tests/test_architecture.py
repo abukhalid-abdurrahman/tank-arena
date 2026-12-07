@@ -136,8 +136,32 @@ def test_gameplay_objects_do_not_depend_on_audio_or_effect_details(module):
 
 @pytest.mark.parametrize("module", modules_in("rounds"), ids=str)
 def test_round_rules_know_only_player_ids_not_tanks_physics_or_drawing(module):
-    forbidden = ("pygame", "game_objects", "components", "physics", "scenes", "ui", "audio", "effects")
+    forbidden = (
+        "pygame",
+        "game_objects",
+        "components",
+        "physics",
+        "scenes",
+        "ui",
+        "audio",
+        "effects",
+        "battle",
+        "arena",
+        "bonuses",
+        "input_system",
+    )
     assert forbidden_imports(module, forbidden) == []
+
+
+@pytest.mark.parametrize("module", modules_in("battle"), ids=str)
+def test_the_battlefield_resets_the_world_without_knowing_match_rules_or_scenes(module):
+    # It plays the RoundStage role by shape (a Protocol), so it needs no import of the rounds package.
+    assert forbidden_imports(module, ("rounds", "scenes", "ui.round_result_banner")) == []
+
+
+def test_the_battle_scene_wires_systems_but_holds_no_gameplay():
+    forbidden = ("game_objects", "components", "physics", "bonuses", "effects", "arena.arena", "combat")
+    assert forbidden_imports(Path("scenes/battle_scene.py"), forbidden) == []
 
 
 def test_health_knows_nothing_about_its_bar_or_rounds():

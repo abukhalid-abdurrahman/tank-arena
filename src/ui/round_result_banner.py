@@ -80,12 +80,15 @@ class RoundResultBanner:
         text = strings.ROUND_DRAW if outcome.is_draw else strings.ROUND_PLAYER_WINS.format(player_id=outcome.winner)
         self._title = self._text(self._title_font, text)
 
-    def render(self, surface: pygame.Surface, seconds_left: float) -> None:
+    def render(self, surface: pygame.Surface, seconds_left: Optional[float]) -> None:
+        """Draw the result; the "next round in" line only when a next round is coming (``seconds_left``)."""
         if self._title is None:
             return
         surface.blit(self._dim, (0, 0))
         surface.blit(self._panel, self._panel_rect)
         surface.blit(self._title, self._title.get_rect(center=self._on_panel(TITLE_CENTER_IN_IMAGE)))
+        if seconds_left is None:
+            return
         countdown = self._countdown.get(math.ceil(seconds_left))
         if countdown is not None:
             surface.blit(countdown, countdown.get_rect(center=self._on_panel(FOOTER_CENTER_IN_IMAGE)))

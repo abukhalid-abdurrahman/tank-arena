@@ -27,7 +27,7 @@ from settings.bonus_settings import BonusSettings
 from settings.combat_settings import CombatEffectsSettings
 from settings.input_settings import InputSettings
 from settings.physics_settings import PhysicsSettings
-from settings.round_settings import RoundSettings
+from settings.round_settings import MatchSettings, RoundSettings
 from settings.schema import bounded
 from settings.tank_settings import TankSettings
 
@@ -86,12 +86,13 @@ DEFAULT_PLAYERS = (
 
 @dataclass(frozen=True)
 class BattleSettings:
-    """Setup of a battle: arena, physics, tanks, combat effects, rounds, bonuses and one entry per player."""
+    """Setup of a battle: arena, physics, tanks, combat effects, match and rounds, bonuses and one entry per player."""
 
     arena: ArenaSettings = field(default_factory=ArenaSettings)
     physics: PhysicsSettings = field(default_factory=PhysicsSettings)
     tank: TankSettings = field(default_factory=TankSettings)
     effects: CombatEffectsSettings = field(default_factory=CombatEffectsSettings)
+    match: MatchSettings = field(default_factory=MatchSettings)
     rounds: RoundSettings = field(default_factory=RoundSettings)
     bonuses: BonusSettings = field(default_factory=BonusSettings)
     players: Tuple[PlayerSettings, ...] = bounded(DEFAULT_PLAYERS, minimum=PLAYER_COUNT, maximum=PLAYER_COUNT)
@@ -100,6 +101,13 @@ class BattleSettings:
         player_ids = [player.player_id for player in self.players]
         if len(player_ids) != len(set(player_ids)):
             raise ValueError(strings.SETTINGS_DUPLICATE_PLAYER_IDS.format(player_ids=player_ids))
+        # Equal is allowed so tests (or an impatient designer) can set both to zero.
+        if self.match.start_delay < self.rounds.countdown_duration:
+            raise ValueError(
+                strings.SETTINGS_START_DELAY_TOO_SHORT.format(
+                    start_delay=self.match.start_delay, countdown=self.rounds.countdown_duration
+                )
+            )
 
 
 @dataclass(frozen=True)

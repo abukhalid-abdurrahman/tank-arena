@@ -140,13 +140,20 @@ class Tank(GameObject):
         return self._player_id
 
     def lock_controls(self) -> None:
-        """Stop obeying the player: no more driving or shooting (e.g. once the round is decided).
+        """Stop obeying the player: no more driving or shooting (during a countdown, once the round is decided).
 
         The tank stays in the battle, visible and solid. Without throttle it
         coasts to a stop, so its engine sound winds down naturally.
         """
-        self.get_component(TankMovementComponent).enabled = False
-        self.get_component(WeaponComponent).enabled = False
+        self._set_controls_enabled(False)
+
+    def unlock_controls(self) -> None:
+        """Obey the player again: driving and shooting (when a round's fight starts)."""
+        self._set_controls_enabled(True)
+
+    def _set_controls_enabled(self, enabled: bool) -> None:
+        self.get_component(TankMovementComponent).enabled = enabled
+        self.get_component(WeaponComponent).enabled = enabled
 
     def clear_status_effects(self) -> None:
         """End every bonus effect now, so nothing outlasts the round it was collected in."""

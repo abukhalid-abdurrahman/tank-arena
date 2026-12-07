@@ -7,6 +7,7 @@ import pytest
 from pygame.math import Vector2
 
 from audio_fakes import make_mixer
+from battle_fixtures import QUICK_ROUNDS, quick_battle_settings
 from combat_fakes import FakeResources, RecordingLauncher, fake_frames
 from input_fakes import FakeInputSystem
 from components.ammunition_component import AmmunitionComponent
@@ -116,26 +117,29 @@ def test_tanks_with_the_same_sprite_share_one_image():
 
 
 def entered_battle(input_system=None, settings=None, level=OPEN_LEVEL):
+    """A Battle scene whose first round's fight has just started (no start delay, no countdown)."""
     mixer, _ = make_mixer()
     scene = BattleScene(
-        FakeResources(), settings or BattleSettings(), input_system or FakeInputSystem(), SCREEN_SIZE, mixer, level
+        FakeResources(), settings or quick_battle_settings(), input_system or FakeInputSystem(), SCREEN_SIZE, mixer, level
     )
     scene.on_enter()
+    while not scene.match.is_combat_active:
+        scene.update(1 / 60)
     return scene
 
 
 def test_battle_creates_one_tank_per_configured_player():
     scene = entered_battle()
 
-    assert [tank.player_id for tank in scene.tanks] == [1, 2]
-    assert all(tank in scene.physics.objects for tank in scene.tanks)
-    assert [tuple(tank.transform.position) for tank in scene.tanks] == [(160, 360), (1120, 360)]
-    assert [tank.transform.rotation for tank in scene.tanks] == [90, 270]
+    assert [tank.player_id for tank in scene.battlefield.tanks] == [1, 2]
+    assert all(tank in scene.battlefield.physics.objects for tank in scene.battlefield.tanks)
+    assert [tuple(tank.transform.position) for tank in scene.battlefield.tanks] == [(160, 360), (1120, 360)]
+    assert [tank.transform.rotation for tank in scene.battlefield.tanks] == [90, 270]
 
 
 def test_player_one_uses_blue_tank_and_player_two_red_tank():
     scene = entered_battle()
-    player_one, player_two = scene.tanks
+    player_one, player_two = scene.battlefield.tanks
 
     assert player_one.get_component(SpriteComponent).image.get_at((128, 128))[:3] == (0, 0, 255)
     assert player_two.get_component(SpriteComponent).image.get_at((128, 128))[:3] == (255, 0, 0)
@@ -143,18 +147,18 @@ def test_player_one_uses_blue_tank_and_player_two_red_tank():
 
 def test_tanks_stay_put_without_input():
     scene = entered_battle()
-    start = [(tuple(tank.transform.position), tank.transform.rotation) for tank in scene.tanks]
+    start = [(tuple(tank.transform.position), tank.transform.rotation) for tank in scene.battlefield.tanks]
 
     for _ in range(120):
         assert scene.update(1 / 60) is None
 
-    assert [(tuple(tank.transform.position), tank.transform.rotation) for tank in scene.tanks] == start
+    assert [(tuple(tank.transform.position), tank.transform.rotation) for tank in scene.battlefield.tanks] == start
 
 
 def test_player_input_drives_only_that_players_tank():
     input_system = FakeInputSystem()
     scene = entered_battle(input_system)
-    player_one, player_two = scene.tanks
+    player_one, player_two = scene.battlefield.tanks
     # Player 1 faces right (90 degrees), so driving forward increases x.
     input_system.player(1).apply({InputAction.MOVE: 1.0})
 
@@ -193,11 +197,11 @@ def test_window_area_outside_a_smaller_arena_stays_black():
 
 def test_leaving_battle_destroys_its_tanks():
     scene = entered_battle()
-    tanks = scene.tanks
+    tanks = scene.battlefield.tanks
 
     scene.on_exit()
 
-    assert scene.tanks == ()
+    assert scene.battlefield.tanks == () and len(scene.battlefield.game_objects) == 0
     assert all(tank.is_destroyed for tank in tanks)
 
 
@@ -222,18 +226,18 @@ def test_shoot_input_fires_through_the_factorys_launcher():
 
 
 def projectiles_in(scene):
-    return [game_object for game_object in scene.game_objects if isinstance(game_object, Projectile)]
+    return [game_object for game_object in scene.battlefield.game_objects if isinstance(game_object, Projectile)]
 
 
 def test_battle_projectiles_join_the_scene_and_physics_and_hit_the_enemy():
     input_system = FakeInputSystem()
     scene = entered_battle(input_system)
-    player_one, player_two = scene.tanks
+    player_one, player_two = scene.battlefield.tanks
     input_system.player(1).apply({InputAction.SHOOT: 1.0})
 
     scene.update(1 / 60)
     (shell,) = projectiles_in(scene)
-    assert shell in scene.physics.objects and shell.owner is player_one
+    assert shell in scene.battlefield.physics.objects and shell.owner is player_one
 
     input_system.player(1).apply({InputAction.SHOOT: 0.0})
     for _ in range(150):
@@ -242,7 +246,7 @@ def test_battle_projectiles_join_the_scene_and_physics_and_hit_the_enemy():
     health = player_two.get_component(HealthComponent)
     assert health.current == health.maximum - TankSettings().weapon.projectile.damage
     assert projectiles_in(scene) == []
-    assert shell not in scene.physics.objects
+    assert shell not in scene.battlefield.physics.objects
 
 
 def test_battle_plays_the_background_music():
@@ -252,8 +256,10 @@ def test_battle_plays_the_background_music():
 def test_a_tank_without_health_explodes_and_leaves_the_battle_but_its_explosion_stays():
     weak_tanks = dataclasses.replace(BattleSettings().tank, max_health=TankSettings().weapon.projectile.damage)
     input_system = FakeInputSystem()
-    scene = entered_battle(input_system, BattleSettings(tank=weak_tanks))
-    player_one, player_two = scene.tanks
+    # A long result keeps the next round (and its fresh tanks) away while the explosion plays out.
+    long_result = dataclasses.replace(QUICK_ROUNDS, result_duration=60.0)
+    scene = entered_battle(input_system, quick_battle_settings(tank=weak_tanks, rounds=long_result))
+    player_one, player_two = scene.battlefield.tanks
     input_system.player(1).apply({InputAction.SHOOT: 1.0})
     scene.update(1 / 60)
     input_system.player(1).apply({InputAction.SHOOT: 0.0})
@@ -261,20 +267,20 @@ def test_a_tank_without_health_explodes_and_leaves_the_battle_but_its_explosion_
     while not player_two.is_destroyed:
         scene.update(1 / 60)
 
-    assert scene.tanks == (player_one,)
-    assert player_two not in scene.physics.objects
+    assert scene.battlefield.tanks == (player_one,)
+    assert player_two not in scene.battlefield.physics.objects
     # The explosion is its own object at the wreck's last position, still playing after the tank is gone.
     wreck_position = player_two.transform.position
     explosions = [
         game_object
-        for game_object in scene.game_objects
+        for game_object in scene.battlefield.game_objects
         if game_object.has_component(AnimationComponent) and game_object.transform.position == wreck_position
     ]
     assert explosions
 
     for _ in range(300):
         scene.update(1 / 60)
-    assert list(scene.game_objects) == [player_one]
+    assert list(scene.battlefield.game_objects) == [player_one]
 
 
 def test_locked_tank_ignores_its_player():
@@ -288,3 +294,29 @@ def test_locked_tank_ignores_its_player():
 
     assert launcher.requests == []
     assert tank.get_component(RigidBodyComponent).velocity.length() == 0
+
+
+def test_an_unlocked_tank_obeys_its_player_again():
+    launcher = RecordingLauncher()
+    player_input = PlayerInput(1)
+    tank = create_tank(make_factory(launcher=launcher), 1, SpriteId.BLUE_TANK, 100, 100, 90, player_input)
+    player_input.apply({InputAction.SHOOT: 1.0, InputAction.MOVE: 1.0})
+    tank.lock_controls()
+
+    tank.unlock_controls()
+    tank.fixed_update(1 / 120)
+
+    assert len(launcher.requests) == 1
+    assert tank.get_component(RigidBodyComponent).velocity.length() > 0
+
+
+def test_cleared_ground_decals_are_fully_transparent_again():
+    ground = GroundDecals((64, 64))
+    stamp = pygame.Surface((16, 16), pygame.SRCALPHA)
+    stamp.fill((90, 60, 30, 200))
+    ground.stamp(stamp, Vector2(32, 32), 0)
+
+    ground.clear()
+
+    assert ground.surface.get_at((32, 32)).a == 0
+

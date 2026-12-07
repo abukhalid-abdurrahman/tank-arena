@@ -1,4 +1,4 @@
-"""The whole round in the Battle scene: hit -> destruction -> winner -> result -> next round.
+"""One round inside the Battle scene: countdown -> fight -> destruction -> result -> a clean next round.
 
 Tanks get exactly one shell's worth of health, so a single hit decides a
 round and the tests stay short. Everything runs headless with fake assets
@@ -6,115 +6,105 @@ and a fake mixer, frame by frame through ``BattleScene.update``.
 """
 
 import dataclasses
-from functools import partial
 
 import pygame
 import pytest
 
-from audio_fakes import make_mixer
-from combat_fakes import FakeResources
+from arena.walls import Wall, WallSegment
+from arena_fixtures import make_level, COLUMNS, ROWS
+from battle_fixtures import QUICK_ROUNDS, SCREEN_SIZE, Battle, quick_battle_settings
 from components.ammunition_component import AmmunitionComponent
 from components.health_component import HealthComponent
+from components.rigid_body_component import RigidBodyComponent
 from components.weapon_component import WeaponComponent
-from game_objects.projectile import Projectile
-from input_fakes import FakeInputSystem
-from input_system.actions import InputAction
 from resources.asset_catalog import SoundId
 from rounds.round_lifecycle import RoundPhase
 from rounds.round_referee import RoundOutcome
-from arena_fixtures import OPEN_LEVEL
-from scenes.battle_scene import BattleScene
-from scenes.scene_id import SceneId
-from scenes.scene_manager import SceneManager
-from settings import BattleSettings, RoundSettings, TankSettings
+from settings import MatchSettings, TankSettings
 
-SCREEN_SIZE = (1280, 720)
-FRAME = 1 / 60
 SHELL_DAMAGE = TankSettings().weapon.projectile.damage
-ROUNDS = RoundSettings(ending_duration=0.5, result_duration=1.0)
-ONE_HIT_BATTLE = BattleSettings(
-    tank=dataclasses.replace(BattleSettings().tank, max_health=SHELL_DAMAGE),
-    rounds=ROUNDS,
-)
+ONE_HIT = dataclasses.replace(TankSettings(), max_health=SHELL_DAMAGE)
+ONE_HIT_BATTLE = quick_battle_settings(tank=ONE_HIT)
 ENGINE_LOOPS_PER_TANK = 2  # engine + tracks
 
 
-class Battle:
-    """A BattleScene with its fake input and mixer, plus helpers to play it."""
+def with_countdown(seconds):
+    """A real countdown; the start delay must be at least as long (a settings rule)."""
+    return quick_battle_settings(
+        match=MatchSettings(start_delay=seconds), rounds=dataclasses.replace(QUICK_ROUNDS, countdown_duration=seconds)
+    )
 
-    def __init__(self, settings=ONE_HIT_BATTLE, enter=True):
-        self.input = FakeInputSystem()
-        self.mixer, self.backend = make_mixer()
-        self.make_scene = partial(
-            BattleScene, FakeResources(), settings, self.input, SCREEN_SIZE, self.mixer, OPEN_LEVEL
-        )
-        self.scene = self.make_scene()
-        if enter:
-            self.scene.on_enter()
 
-    def tank(self, player_id):
-        return next(tank for tank in self.scene.tanks if tank.player_id == player_id)
+def play_until_decided(battle):
+    battle.run_until(lambda: battle.round.phase is not RoundPhase.PLAYING)
 
-    def fire(self, *player_ids):
-        """Tap Shoot for one frame: exactly one shell per player."""
-        for player_id in player_ids:
-            self.input.player(player_id).apply({InputAction.SHOOT: 1.0})
-        self.scene.update(FRAME)
-        for player_id in player_ids:
-            self.input.player(player_id).apply({InputAction.SHOOT: 0.0})
 
-    def run_until(self, condition, limit_seconds=10.0):
-        for _ in range(round(limit_seconds / FRAME)):
-            if condition():
-                return
-            self.scene.update(FRAME)
-        raise AssertionError("condition not reached in time")
+# --- Before the fight -------------------------------------------------------------------
 
-    def play_until_decided(self):
-        self.run_until(lambda: self.scene.round.phase is not RoundPhase.FIGHTING)
 
-    def sounds_played(self, sound_id):
-        return sum(1 for channel in self.backend.channels if channel.sound is sound_id)
+def test_during_the_countdown_tanks_wait_at_their_spawn_and_cannot_shoot():
+    battle = Battle(with_countdown(1.0), fight=False)
+    battle.run_until(lambda: battle.round is not None and battle.round.phase is RoundPhase.COUNTDOWN)
+    starts = {tank.player_id: tank.transform.position.copy() for tank in battle.battlefield.tanks}
+    battle.press(1, MOVE=1.0, ROTATE=1.0, SHOOT=1.0)
+    battle.press(2, MOVE=1.0, SHOOT=1.0)
 
-    def projectiles(self):
-        # A destroyed shell is dropped from the scene at the end of the next update.
-        return [
-            game_object
-            for game_object in self.scene.game_objects
-            if isinstance(game_object, Projectile) and not game_object.is_destroyed
-        ]
+    battle.run(0.9)
+
+    assert battle.round.phase is RoundPhase.COUNTDOWN
+    assert {tank.player_id: tank.transform.position for tank in battle.battlefield.tanks} == starts
+    assert battle.projectiles() == []
+    assert battle.sounds_played(SoundId.TANK_SHOOTING) == 0
+
+
+def test_when_the_countdown_ends_the_players_take_control():
+    battle = Battle(with_countdown(1.0), fight=False)
+    battle.press(1, MOVE=1.0)
+
+    battle.run_until(lambda: battle.match.is_combat_active, limit_seconds=2.2)
+    start = battle.tank(1).transform.position.copy()
+    battle.run(0.5)
+
+    assert battle.round.phase is RoundPhase.PLAYING
+    assert battle.tank(1).transform.position != start
+
+
+# --- Deciding the round -----------------------------------------------------------------
 
 
 @pytest.mark.parametrize(("shooter", "victim"), [(1, 2), (2, 1)], ids=["player 1 wins", "player 2 wins"])
-def test_the_surviving_player_wins(shooter, victim):
-    battle = Battle()
+def test_the_surviving_player_wins_the_round_and_a_point(shooter, victim):
+    battle = Battle(ONE_HIT_BATTLE)
     victim_tank = battle.tank(victim)
 
     battle.fire(shooter)
-    battle.play_until_decided()
+    play_until_decided(battle)
 
-    assert battle.scene.round.outcome == RoundOutcome(winner=shooter)
+    assert battle.round.outcome == RoundOutcome(winner=shooter)
     assert victim_tank.is_destroyed
-    assert [tank.player_id for tank in battle.scene.tanks] == [shooter]
+    assert [tank.player_id for tank in battle.battlefield.tanks] == [shooter]
+    battle.run_until(lambda: battle.round.phase is RoundPhase.FINISHED)
+    assert battle.match.scores == {shooter: 1, victim: 0}
 
 
-def test_tanks_destroyed_in_the_same_frame_is_a_draw():
+def test_tanks_destroyed_in_the_same_frame_is_a_draw_worth_no_points():
     # Mirror-image spawns: both shells fly the same distance and land in the same physics step.
-    battle = Battle()
+    battle = Battle(ONE_HIT_BATTLE)
 
     battle.fire(1, 2)
-    battle.play_until_decided()
+    battle.run_until(lambda: battle.round.phase is RoundPhase.FINISHED)
 
-    assert battle.scene.round.outcome == RoundOutcome(winner=None)
-    assert battle.scene.tanks == ()
+    assert battle.round.outcome == RoundOutcome(winner=None)
+    assert battle.battlefield.tanks == ()
+    assert battle.match.scores == {1: 0, 2: 0}
 
 
-def test_destruction_explodes_and_sounds_exactly_once():
-    battle = Battle()
+def test_destruction_explodes_and_the_result_sounds_exactly_once():
+    battle = Battle(ONE_HIT_BATTLE)
 
     battle.fire(1)
-    battle.play_until_decided()
-    battle.run_until(lambda: battle.scene.round.phase is RoundPhase.FINISHED)
+    battle.run_until(lambda: battle.round.phase is RoundPhase.FINISHED)
+    battle.run(0.5)
 
     assert battle.sounds_played(SoundId.EXPLOSION) == 1
     assert battle.sounds_played(SoundId.VICTORY) == 1
@@ -122,109 +112,136 @@ def test_destruction_explodes_and_sounds_exactly_once():
 
 
 def test_a_draw_is_announced_with_the_draw_sound():
-    battle = Battle()
+    battle = Battle(ONE_HIT_BATTLE)
 
     battle.fire(1, 2)
-    battle.run_until(lambda: battle.scene.round.phase is RoundPhase.FINISHED)
+    battle.run_until(lambda: battle.round.phase is RoundPhase.FINISHED)
 
     assert (battle.sounds_played(SoundId.DEFEAT), battle.sounds_played(SoundId.VICTORY)) == (1, 0)
 
 
 def test_destroyed_tank_stops_moving_shooting_colliding_and_sounding():
-    battle = Battle()
+    battle = Battle(ONE_HIT_BATTLE)
     victim = battle.tank(2)
-    battle.input.player(2).apply({InputAction.MOVE: 1.0, InputAction.SHOOT: 1.0})
+    battle.press(2, MOVE=1.0, SHOOT=1.0)
 
     battle.fire(1)
     battle.run_until(lambda: victim.is_destroyed)
     wreck_position = victim.transform.position.copy()
-    shells_before = len(battle.projectiles())
     for _ in range(30):
-        battle.scene.update(FRAME)
+        battle.update()
 
     assert victim.transform.position == wreck_position
-    assert victim not in battle.scene.physics.objects
-    assert all(shell.owner is not victim for shell in battle.projectiles()[shells_before:])
+    assert victim not in battle.battlefield.physics.objects
+    assert all(shell.owner is not victim for shell in battle.projectiles())
     assert battle.mixer.active_loops == ENGINE_LOOPS_PER_TANK  # only the survivor's engine and tracks
 
 
+# --- After the decision -----------------------------------------------------------------
+
+
 def test_once_decided_nobody_can_shoot_or_be_hurt():
-    battle = Battle()
+    battle = Battle(ONE_HIT_BATTLE)
     survivor = battle.tank(1)
     battle.fire(1)
-    battle.play_until_decided()
+    play_until_decided(battle)
 
-    # Player 2's last shell (fired at the same moment) would also be removed;
-    # here player 1 simply keeps holding Shoot after winning.
-    battle.input.player(1).apply({InputAction.SHOOT: 1.0, InputAction.MOVE: 1.0})
+    battle.press(1, SHOOT=1.0, MOVE=1.0)
     for _ in range(30):
-        battle.scene.update(FRAME)
+        battle.update()
 
     assert battle.projectiles() == []
     assert survivor.get_component(HealthComponent).current == SHELL_DAMAGE
     assert survivor.get_component(WeaponComponent).can_fire() is False
+    assert battle.match.is_combat_active is False
 
 
 def test_shells_in_flight_are_removed_when_the_round_is_decided():
-    battle = Battle(dataclasses.replace(ONE_HIT_BATTLE, tank=dataclasses.replace(ONE_HIT_BATTLE.tank, max_health=1)))
+    battle = Battle(quick_battle_settings(tank=dataclasses.replace(ONE_HIT, max_health=1)))
     battle.fire(1)
     # Player 2 fires a moment later: player 1's shell lands first, player 2's is still in the air.
-    for _ in range(5):
-        battle.scene.update(FRAME)
+    battle.run(5 / 60)
     battle.fire(2)
 
-    battle.play_until_decided()
+    play_until_decided(battle)
 
-    assert battle.scene.round.outcome == RoundOutcome(winner=1)
+    assert battle.round.outcome == RoundOutcome(winner=1)
     assert battle.projectiles() == []
     assert not battle.tank(1).is_destroyed
 
 
-def test_the_result_is_shown_after_the_ending_and_the_next_round_is_requested():
-    battle = Battle()
+def test_the_result_is_shown_with_a_countdown_to_the_next_round():
+    battle = Battle(ONE_HIT_BATTLE)
     battle.fire(1)
-    battle.play_until_decided()
     screen = pygame.Surface(SCREEN_SIZE)
 
-    battle.run_until(lambda: battle.scene.round.phase is RoundPhase.RESULT)
+    battle.run_until(lambda: battle.round.phase is RoundPhase.FINISHED)
     battle.scene.render(screen)
-    banner_center = screen.get_at(screen.get_rect().center)
 
-    assert banner_center[:3] != (0, 0, 0)  # the (fake, blue) banner covers the middle of the arena
-    next_scene = None
-    while next_scene is None:
-        next_scene = battle.scene.update(FRAME)
-    assert next_scene is SceneId.BATTLE
+    assert screen.get_at(screen.get_rect().center)[:3] != (0, 0, 0)  # the (fake, blue) banner covers the middle
+    assert battle.match.time_until_next_round == pytest.approx(QUICK_ROUNDS.result_duration)
 
 
-def test_consecutive_rounds_each_start_clean():
-    battle = Battle(enter=False)  # the SceneManager enters its initial scene itself
-    manager = SceneManager({SceneId.BATTLE: battle.make_scene}, initial_scene=battle.scene)
-    previous_tanks = ()
+# --- The next round ---------------------------------------------------------------------
 
-    for round_number in range(3):
-        scene = manager.current_scene
-        tanks = scene.tanks
-        assert [tank.player_id for tank in tanks] == [1, 2]
-        assert not any(tank in previous_tanks for tank in tanks)
-        assert all(previous.is_destroyed for previous in previous_tanks)
-        for tank in tanks:
-            assert tank.get_component(HealthComponent).fraction == 1.0
-            ammunition = tank.get_component(AmmunitionComponent)
-            assert ammunition.count == ammunition.maximum
-            assert tank.get_component(WeaponComponent).cooldown.is_ready
-        assert scene.round.phase is RoundPhase.FIGHTING
-        assert len(list(scene.game_objects)) == len(tanks)  # no leftover shells or effects
-        assert set(scene.physics.objects) == set(tanks)
 
-        winner = round_number % 2 + 1
-        battle.input.player(winner).apply({InputAction.SHOOT: 1.0})
-        manager.update(FRAME)
-        battle.input.player(winner).apply({InputAction.SHOOT: 0.0})
-        assert scene.round.outcome is None
-        # Engines start on the first frame; the previous round's must all have stopped.
-        assert battle.mixer.active_loops == len(tanks) * ENGINE_LOOPS_PER_TANK
-        while manager.current_scene is scene:
-            manager.update(FRAME)
-        assert scene.round.outcome == RoundOutcome(winner=winner)
-        previous_tanks = tanks
+def next_round(battle):
+    finished = battle.round
+    battle.run_until(lambda: battle.round is not finished)
+    battle.run_until_fighting()
+
+
+def test_a_new_round_restores_spawn_poses_health_motion_ammunition_and_cooldown():
+    battle = Battle()
+    spawns = {tank.player_id: (tank.transform.position.copy(), tank.transform.rotation) for tank in battle.battlefield.tanks}
+    survivor, loser = battle.tank(1), battle.tank(2)
+    battle.press(1, MOVE=1.0, ROTATE=1.0)
+    battle.fire(1)  # uses a shell and starts the cooldown
+    battle.run(0.5)
+    survivor.get_component(HealthComponent).take_damage(10)
+    loser.get_component(HealthComponent).take_damage(loser.get_component(HealthComponent).maximum)
+    battle.press(1, MOVE=0.0, ROTATE=0.0)
+
+    next_round(battle)
+
+    for tank in battle.battlefield.tanks:
+        position, rotation = spawns[tank.player_id]
+        assert (tank.transform.position, tank.transform.rotation) == (position, rotation)
+        assert tank.get_component(HealthComponent).fraction == 1.0
+        body = tank.get_component(RigidBodyComponent)
+        assert (body.velocity.length(), body.angular_velocity) == (0.0, 0.0)
+        ammunition = tank.get_component(AmmunitionComponent)
+        assert ammunition.count == ammunition.maximum
+        assert tank.get_component(WeaponComponent).cooldown.is_ready
+
+
+def test_a_new_round_starts_with_fresh_tanks_no_shells_and_only_the_engines_of_the_new_tanks():
+    battle = Battle(ONE_HIT_BATTLE)
+    old_tanks = battle.battlefield.tanks
+    battle.fire(1)
+    battle.press(2, SHOOT=1.0)  # keeps firing until destroyed
+    battle.run_until(lambda: battle.round.phase is not RoundPhase.PLAYING)
+    battle.press(2, SHOOT=0.0)
+
+    next_round(battle)
+    battle.update()  # engines start on a tank's first frame
+
+    tanks = battle.battlefield.tanks
+    assert [tank.player_id for tank in tanks] == [1, 2]
+    assert all(old.is_destroyed for old in old_tanks) and not set(tanks) & set(old_tanks)
+    assert battle.projectiles() == []
+    assert battle.mixer.active_loops == len(tanks) * ENGINE_LOOPS_PER_TANK
+
+
+def test_the_walls_are_built_once_and_kept_for_every_round():
+    rows = ["." * COLUMNS] * ROWS
+    rows[2] = "." * 10 + "####" + "." * (COLUMNS - 14)
+    battle = Battle(ONE_HIT_BATTLE, level=make_level(rows))
+    walls = battle.live(Wall) + battle.live(WallSegment)
+
+    for _ in range(2):
+        battle.fire(1)
+        next_round(battle)
+
+    assert battle.live(Wall) + battle.live(WallSegment) == walls
+    assert all(wall in battle.battlefield.physics.objects for wall in battle.live(Wall))

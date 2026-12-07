@@ -130,6 +130,32 @@ def test_the_floor_is_baked_once_into_one_surface_of_the_world_size():
     assert resources.image_requests.count(arena.level.ground.sprite) == 1
 
 
+def test_restoring_brings_back_only_the_destroyed_obstacles_at_their_cells():
+    arena, _, spawned = populated()
+    by_kind = {obstacle.kind: obstacle for obstacle in of_type(spawned, Obstacle)}
+    crate, rocks, barrel = (by_kind[kind] for kind in (ObstacleKind.CRATE, ObstacleKind.THREE_ROCKS, ObstacleKind.OIL_BARREL))
+    walls = of_type(spawned, Wall)
+    crate.get_component(HealthComponent).take_damage(SETTINGS.crate.max_health)
+    added = []
+
+    restored = arena.restore_obstacles(lambda game_object: added.append(game_object) or game_object)
+
+    (new_crate,) = restored
+    assert added == [new_crate]
+    assert (new_crate.kind, new_crate.transform.position) == (ObstacleKind.CRATE, crate.transform.position)
+    assert new_crate.get_component(HealthComponent).fraction == 1.0
+    assert rocks in arena.objects and barrel in arena.objects and new_crate in arena.objects
+    assert crate not in arena.objects and all(wall in arena.objects for wall in walls)
+
+
+def test_restoring_with_nothing_destroyed_creates_nothing():
+    arena, _, _ = populated()
+    before = arena.objects
+
+    assert arena.restore_obstacles(lambda game_object: game_object) == ()
+    assert arena.objects == before
+
+
 # --- Collisions with the scenery -------------------------------------------------------
 
 
