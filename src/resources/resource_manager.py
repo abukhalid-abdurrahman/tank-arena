@@ -27,6 +27,11 @@ AnimationFrames = Tuple[pygame.Surface, ...]
 # (anti-aliased fringes of sprite sheets are not fully transparent).
 OPAQUE_ALPHA_THRESHOLD = 20
 
+# The first four bytes of every font format SDL_ttf reads: TrueType
+# (version 1.0 or Apple's "true"), OpenType with CFF outlines, and font
+# collections.
+FONT_SIGNATURES = (b"\x00\x01\x00\x00", b"true", b"OTTO", b"ttcf")
+
 
 class ResourceManager:
     """Loads, caches and releases assets declared in the asset catalog."""
@@ -107,6 +112,14 @@ class ResourceManager:
     def _load_font(self, font_key: FontKey) -> pygame.font.Font:
         font_id, size = font_key
         path = self._resolve(font_id.value)
+        # SDL_ttf opens *any* file without an error and then crashes the
+        # whole process (a segfault, not an exception) the first time the
+        # broken font measures or renders text. Checking the signature first
+        # turns a corrupt or wrong file into an ordinary AssetLoadError that
+        # the game can report.
+        with path.open("rb") as font_file:
+            if font_file.read(len(FONT_SIGNATURES[0])) not in FONT_SIGNATURES:
+                raise AssetLoadError(strings.ASSET_DECODE_FAILED.format(path=path, reason=strings.ASSET_NOT_A_FONT))
         try:
             return pygame.font.Font(str(path), size)
         except (pygame.error, OSError) as error:

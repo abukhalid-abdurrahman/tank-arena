@@ -58,7 +58,8 @@ def test_partially_specified_section_keeps_defaults_for_the_rest(tmp_path):
         pytest.param({"fps": 60.5}, "display.fps' must be of type int", id="float instead of int"),
         pytest.param({"fps": True}, "display.fps' must be of type int", id="bool instead of int"),
         pytest.param({"width": 100}, "display.width' must be >= 640", id="width below minimum"),
-        pytest.param({"height": 0}, "display.height' must be >= 360", id="height below minimum"),
+        pytest.param({"height": 0}, "display.height' must be >= 480", id="height below minimum"),
+        pytest.param({"height": 479}, "display.height' must be >= 480", id="too short for the menus"),
         pytest.param({"fps": 0}, "display.fps' must be >= 1", id="fps below minimum"),
         pytest.param({"fps": 1000}, "display.fps' must be <= 240", id="fps above maximum"),
         pytest.param({"widht": 1280}, "Unknown setting(s) in 'display': widht", id="typo in key"),
@@ -73,15 +74,33 @@ def test_invalid_display_values_are_rejected(tmp_path, display, expected_message
     assert expected_message in str(error.value)
 
 
+# Narrow enough for the smallest window, so display bounds are tested on their own.
+NARROW_HUD = {"player_panel_width": 200, "match_panel_width": 100}
+
+
 @pytest.mark.parametrize(
     ("key", "value"),
-    [("width", 640), ("height", 360), ("fps", 1), ("fps", 240)],
+    [("width", 640), ("height", 480), ("fps", 1), ("fps", 240)],
     ids=["width at minimum", "height at minimum", "fps at minimum", "fps at maximum"],
 )
 def test_boundary_values_are_accepted(tmp_path, key, value):
-    path = write_settings(tmp_path, {"display": {key: value}})
+    path = write_settings(tmp_path, {"display": {key: value}, "ui": {"hud": NARROW_HUD}})
 
     assert getattr(load_settings(path).display, key) == value
+
+
+def test_a_hud_wider_than_the_window_is_rejected_with_the_width_it_needs(tmp_path):
+    # Default panels: 2 x 4 + 2 x 400 + 200 + 2 x 6 = 1020 px.
+    path = write_settings(tmp_path, {"display": {"width": 1019}})
+
+    with pytest.raises(SettingsError, match="the HUD needs 1020 px but display.width is 1019"):
+        load_settings(path)
+
+
+def test_a_hud_exactly_as_wide_as_the_window_is_accepted(tmp_path):
+    path = write_settings(tmp_path, {"display": {"width": 1020}})
+
+    assert load_settings(path).ui.hud.strip_width == load_settings(path).display.width
 
 
 def test_unknown_section_is_rejected(tmp_path):

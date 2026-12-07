@@ -36,6 +36,11 @@ class HudSettings:
     # How long "FIGHT!" stays on screen once a round's countdown is over.
     fight_message_duration: float = bounded(0.8, minimum=0.0)
 
+    @property
+    def strip_width(self) -> int:
+        """Narrowest screen the top strip fits on: a margin, three panels and a ``padding`` gap between each."""
+        return 2 * self.margin + 2 * self.player_panel_width + self.match_panel_width + 2 * self.padding
+
 
 @dataclass(frozen=True)
 class MenuSettings:

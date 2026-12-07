@@ -203,3 +203,24 @@ def load_level(path: Path, player_ids: Iterable[int]) -> LevelDefinition:
     if missing:
         raise SettingsError(strings.LEVEL_SPAWN_MISSING.format(path=path, player_ids=missing))
     return level
+
+
+def require_level_fits_window(level: LevelDefinition, path: Path, window_size: Tuple[int, int]) -> None:
+    """Refuse a level the window cannot show whole.
+
+    The world is drawn 1:1 in window pixels; there is no camera or scaling.
+    A larger level would simply be cut off, hiding walls, a tank's spawn
+    point or a bonus, so it is an error at startup rather than at play time.
+    A smaller level is fine: the space around it is left black.
+    """
+    (level_width, level_height), (window_width, window_height) = level.pixel_size, window_size
+    if level_width > window_width or level_height > window_height:
+        raise SettingsError(
+            strings.LEVEL_LARGER_THAN_WINDOW.format(
+                path=path,
+                level_width=level_width,
+                level_height=level_height,
+                window_width=window_width,
+                window_height=window_height,
+            )
+        )

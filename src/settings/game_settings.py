@@ -34,7 +34,10 @@ from settings.ui_settings import UiSettings
 
 # Smallest window the UI is designed to fit into.
 MIN_WINDOW_WIDTH = 640
-MIN_WINDOW_HEIGHT = 360
+# The menus are laid out in fixed pixels: the main menu's settings page
+# needs ~476 px from the logo down to the hint, the pause menu frame 460 px.
+# A shorter window would cut them off, so it is rejected when loaded.
+MIN_WINDOW_HEIGHT = 480
 
 # Above this, the frame cap no longer protects the CPU in any meaningful way.
 MAX_FPS = 240
@@ -130,6 +133,15 @@ class GameSettings:
         if missing_ids:
             raise ValueError(strings.INPUT_PLAYERS_MISSING.format(player_ids=missing_ids))
         self._reject_mute_key_used_by_a_player()
+        self._reject_hud_wider_than_the_window()
+
+    def _reject_hud_wider_than_the_window(self) -> None:
+        # The HUD panels are pinned to the screen edges and the center. On a
+        # narrower window they would overlap and hide each other, so the
+        # combination is refused here instead of producing an unreadable HUD.
+        hud_width = self.ui.hud.strip_width
+        if hud_width > self.display.width:
+            raise ValueError(strings.SETTINGS_HUD_TOO_WIDE.format(hud_width=hud_width, width=self.display.width))
 
     def _reject_mute_key_used_by_a_player(self) -> None:
         # Pressing a player's key must never also mute the game.

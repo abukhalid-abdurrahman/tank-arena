@@ -6,8 +6,9 @@ import pytest
 from combat_fakes import FakeResources
 from resources.asset_catalog import SoundId
 from settings import MenuSettings
+from settings.game_settings import MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH
 from ui.menu import MenuCommand
-from ui.pause_menu import PauseChoice, PauseMenu
+from ui.pause_menu import FRAME_IN_IMAGE, FRAME_SCALE, PauseChoice, PauseMenu
 
 SCREEN_SIZE = (1280, 720)
 
@@ -74,3 +75,9 @@ def test_moving_and_choosing_click():
     menu.handle(1, MenuCommand.CONFIRM)
 
     assert sounds == [SoundId.MENU_NAVIGATION, SoundId.BUTTON_SELECTION]
+
+
+def test_the_pause_frame_fits_the_smallest_window_the_settings_allow():
+    frame_width, frame_height = FRAME_IN_IMAGE.width * FRAME_SCALE, FRAME_IN_IMAGE.height * FRAME_SCALE
+
+    assert frame_width <= MIN_WINDOW_WIDTH and frame_height <= MIN_WINDOW_HEIGHT

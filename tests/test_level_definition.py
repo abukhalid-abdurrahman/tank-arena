@@ -5,7 +5,14 @@ import json
 import pytest
 from pygame.math import Vector2
 
-from arena.level_definition import GroundSettings, LevelDefinition, SpawnPoint, TileSymbol, load_level
+from arena.level_definition import (
+    GroundSettings,
+    LevelDefinition,
+    SpawnPoint,
+    TileSymbol,
+    load_level,
+    require_level_fits_window,
+)
 from arena.obstacle_kind import ObstacleKind
 from arena_fixtures import FACING_SPAWNS, make_level
 from paths import LEVELS_DIR, SETTINGS_FILE
@@ -136,6 +143,21 @@ def test_every_battle_player_needs_a_spawn_point(tmp_path):
 
     with pytest.raises(SettingsError, match=r"no spawn point for player\(s\) \[2\]"):
         load_level(path, [1, 2])
+
+
+@pytest.mark.parametrize(
+    "window_size", [(1280, 720), (1920, 1080)], ids=["exactly the level's size", "larger: black border"]
+)
+def test_a_level_that_fits_the_window_is_accepted(window_size):
+    require_level_fits_window(load_level(SHIPPED_LEVEL, [1, 2]), SHIPPED_LEVEL, window_size)
+
+
+@pytest.mark.parametrize("window_size", [(1279, 720), (1280, 719), (640, 480)], ids=["too narrow", "too short", "both"])
+def test_a_level_larger_than_the_window_fails_instead_of_being_cut_off(window_size):
+    level = load_level(SHIPPED_LEVEL, [1, 2])
+
+    with pytest.raises(SettingsError, match=r"is 1280x720 px but the window is \d+x\d+"):
+        require_level_fits_window(level, SHIPPED_LEVEL, window_size)
 
 
 def test_level_built_in_code_is_validated_too():

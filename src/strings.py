@@ -31,6 +31,7 @@ INPUT_PLAYERS_MISSING = "no input configuration for battle player(s) {player_ids
 # --- Asset errors ----------------------------------------------------------
 ASSET_FILE_NOT_FOUND = "Asset file not found: {path}"
 ASSET_DECODE_FAILED = "Could not load asset {path}: {reason}"
+ASSET_NOT_A_FONT = "not a TrueType or OpenType font file"
 ICO_INVALID = "Invalid .ico file: {reason}"
 
 # --- Log messages ----------------------------------------------------------
@@ -75,6 +76,11 @@ ANIMATION_WITHOUT_FRAMES = "An animation needs at least one frame."
 
 # --- Audio -------------------------------------------------------------------
 AUDIO_MUTE_KEY_TAKEN = "mute key {key_name!r} is also bound to player {player_id}"
+SETTINGS_HUD_TOO_WIDE = (
+    "the HUD needs {hud_width} px but display.width is {width} "
+    "(2 x margin + 2 x player_panel_width + match_panel_width + 2 x padding); "
+    "make the HUD panels narrower or the window wider"
+)
 AUDIO_UNKNOWN_MUTE_KEY = "Unknown mute key name {key_name!r}"
 
 # --- Rounds ------------------------------------------------------------------
@@ -106,6 +112,10 @@ LEVEL_DUPLICATE_SPAWNS = "each player may have only one spawn point, got player 
 LEVEL_SPAWN_OUTSIDE = "spawn point of player {player_id} at ({column}, {row}) lies outside the {columns}x{rows} grid"
 LEVEL_SPAWN_ON_WALL = "spawn point of player {player_id} at ({column}, {row}) is inside a non-empty cell {symbol!r}"
 LEVEL_SPAWN_MISSING = "level {path} has no spawn point for player(s) {player_ids}"
+LEVEL_LARGER_THAN_WINDOW = (
+    "level {path} is {level_width}x{level_height} px but the window is {window_width}x{window_height}; "
+    "enlarge display.width/height or use a smaller level (columns x rows x tile_size)"
+)
 LEVEL_SPAWN_BLOCKED = "spawn point of player {player_id} in level {level!r} is blocked by {blockers}"
 ARENA_EDGE = "the edge of the arena"
 ARENA_ALREADY_POPULATED = "the arena's walls and obstacles were already created"

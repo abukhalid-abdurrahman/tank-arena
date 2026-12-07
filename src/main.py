@@ -35,7 +35,7 @@ import strings
 from application import ApplicationLifetime
 from audio.audio_mixer import AudioMixer
 from audio.mute_hotkey import MuteHotkey
-from arena.level_definition import LevelDefinition, load_level
+from arena.level_definition import LevelDefinition, load_level, require_level_fits_window
 from paths import ASSETS_DIR, LEVELS_DIR, SETTINGS_FILE
 from resources.asset_catalog import WINDOW_ICON
 from resources.asset_preloader import AssetPreloader, build_preload_tasks
@@ -195,7 +195,10 @@ def main() -> int:
     try:
         settings = load_settings(SETTINGS_FILE)
         player_ids = [player.player_id for player in settings.battle.players]
-        run(settings, load_level(LEVELS_DIR / settings.battle.arena.level, player_ids))
+        level_path = LEVELS_DIR / settings.battle.arena.level
+        level = load_level(level_path, player_ids)
+        require_level_fits_window(level, level_path, (settings.display.width, settings.display.height))
+        run(settings, level)
     except (SettingsError, AssetLoadError, InputConfigurationError) as error:
         logger.error(strings.LOG_STARTUP_FAILED.format(error=error))
         return EXIT_FAILURE

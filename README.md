@@ -147,7 +147,7 @@ out-of-range values stop the game with a message naming the setting.
 | Setting          | Type | Default | Valid range |
 |------------------|------|---------|-------------|
 | `display.width`  | int  | 1280    | ≥ 640       |
-| `display.height` | int  | 720     | ≥ 360       |
+| `display.height` | int  | 720     | ≥ 480 (the menus are laid out in fixed pixels) |
 | `display.fps`    | int  | 60      | 1 – 240     |
 | `loading.min_loading_duration` | float | 1.0 | ≥ 0.0 (seconds) |
 | `loading.dots_step_interval`   | float | 0.4 | ≥ 0.05 (seconds) |
@@ -156,6 +156,13 @@ out-of-range values stop the game with a message naming the setting.
 | `battle.players`               | list  | 2 players | exactly 2 entries, unique `player_id` |
 | `battle.players[i].player_id`  | int   | 1, 2 | ≥ 1 |
 | `battle.players[i].tank_sprite` | sprite name | `BLUE_TANK`, `RED_TANK` | any `SpriteId` member name |
+
+Two size rules span several settings and are checked at startup too:
+the HUD strip (`ui.hud.strip_width`: 2 × margin + 2 × player panel + match
+panel + 2 × padding, 1020 px by default) must fit `display.width`, and the
+level (columns × rows × tile size, 1280 × 720 for the shipped level) must fit
+the window. The world is drawn 1:1 with no camera or scaling, so a larger
+level would be cut off; a smaller one gets a black border.
 
 Where each tank starts is not a player setting: spawn points belong to the
 level (see *Level files* below). Directions are in degrees, clockwise, with
