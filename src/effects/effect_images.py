@@ -9,8 +9,12 @@ from typing import List, Sequence, Tuple
 import pygame
 
 from resources.resource_manager import OPAQUE_ALPHA_THRESHOLD
+from ui.colors import SHIELD_FILL, SHIELD_RIM
 
 FULL_ALPHA = 255
+SHIELD_FILL_ALPHA = 50
+SHIELD_RIM_ALPHA = 200
+SHIELD_RIM_WIDTH = 2
 
 
 def scale_frames_to_largest(frames: Sequence[pygame.Surface], largest_size: float, opacity: float) -> List[pygame.Surface]:
@@ -29,6 +33,16 @@ def make_track_stamp(track_sprite: pygame.Surface, width: float, length: float, 
     piece = opaque.subsurface(pygame.Rect(0, 0, opaque.get_width(), source_height))
     stamp = pygame.transform.smoothscale(piece, _size(width, length))
     return _with_opacity(stamp, opacity)
+
+
+def make_shield_ring(radius: float) -> pygame.Surface:
+    """A translucent bubble with a brighter rim, drawn around a shielded tank."""
+    size = _size(2 * radius, 2 * radius)
+    ring = pygame.Surface(size, pygame.SRCALPHA)
+    center, pixel_radius = (size[0] // 2, size[1] // 2), round(radius)
+    pygame.draw.circle(ring, (*SHIELD_FILL, SHIELD_FILL_ALPHA), center, pixel_radius)
+    pygame.draw.circle(ring, (*SHIELD_RIM, SHIELD_RIM_ALPHA), center, pixel_radius, SHIELD_RIM_WIDTH)
+    return ring
 
 
 def _scaled(frame: pygame.Surface, factor: float) -> pygame.Surface:

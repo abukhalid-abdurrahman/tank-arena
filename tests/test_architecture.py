@@ -143,3 +143,28 @@ def test_round_rules_know_only_player_ids_not_tanks_physics_or_drawing(module):
 def test_health_knows_nothing_about_its_bar_or_rounds():
     forbidden = ("components.health_bar_component", "rounds", "ui")
     assert forbidden_imports(Path("components/health_component.py"), forbidden) == []
+
+
+@pytest.mark.parametrize("module", modules_in("status"), ids=str)
+def test_status_effects_are_plain_data_without_pygame_or_bonus_knowledge(module):
+    assert forbidden_imports(module, ("pygame", "bonuses", "components", "game_objects")) == []
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        Path("components/health_component.py"),
+        Path("components/tank_movement_component.py"),
+        Path("components/status_effects_component.py"),
+        *modules_in("physics"),
+    ],
+    ids=str,
+)
+def test_health_movement_and_physics_know_nothing_about_bonuses(module):
+    assert forbidden_imports(module, ("bonuses", "components.bonus_component")) == []
+
+
+@pytest.mark.parametrize("module", modules_in("bonuses"), ids=str)
+def test_bonuses_do_not_reach_into_tanks_scenes_or_devices(module):
+    forbidden = ("game_objects.tank", "scenes", "input_system", "audio", "components.tank_movement_component")
+    assert forbidden_imports(module, forbidden) == []

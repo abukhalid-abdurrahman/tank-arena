@@ -7,7 +7,7 @@ from combat.launch import ProjectileLauncher
 from components.destructible_component import DestroyedListener
 from effects.effect_factory import EffectFactory
 from effects.effect_id import EffectId
-from effects.effect_images import make_track_stamp, scale_frames_to_largest
+from effects.effect_images import make_shield_ring, make_track_stamp, scale_frames_to_largest
 from effects.ground_decals import GroundDecals
 from game_objects.tank import Tank, TankVisuals
 from input_system.player_input import PlayerInput
@@ -26,7 +26,7 @@ class TankFactory:
     ResourceManager; Tank itself receives plain values and Surfaces, so it
     can be built in tests without config files or assets.
 
-    Effect images (track imprint, dust frames) are derived from cached
+    Effect images (track imprint, dust frames, shield ring) are derived from cached
     sprites *once* in the constructor and shared by every tank it builds:
     cutting and scaling sprite sheets is far too slow to repeat per tank or
     per frame.
@@ -53,6 +53,7 @@ class TankFactory:
         self._track_stamp = make_track_stamp(
             resources.get_image(TRACK_SPRITE), track_marks.width, track_marks.spacing, track_marks.opacity
         )
+        self._shield_ring = make_shield_ring(settings.shield_indicator_radius)
         self._dust_frames = tuple(
             scale_frames_to_largest(resources.get_animation_frames(DUST_SHEET), dust.size, dust.opacity)
         )
@@ -64,6 +65,7 @@ class TankFactory:
             track_stamp=self._track_stamp,
             dust_frames=self._dust_frames,
             muzzle_flash=self._muzzle_flash,
+            shield_ring=self._shield_ring,
         )
         return Tank(
             player_id=player.player_id,

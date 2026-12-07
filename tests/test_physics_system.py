@@ -297,3 +297,85 @@ def test_object_destroyed_by_its_collision_leaves_physics_in_the_same_step():
     physics.step(STEP)
 
     assert shell.is_destroyed and shell not in physics.objects
+
+
+# --- Static pickup triggers (bonuses) -------------------------------------------
+
+PICKER = EVERYTHING + (CollisionLayer.BONUS,)
+
+
+def make_pickup(position, mask=(CollisionLayer.TANK,)):
+    """A static trigger on the BONUS layer, like a bonus lying in the arena."""
+    pickup = GameObject(position=position)
+    pickup.add_component(ColliderComponent(RectangleShape(20, 20), CollisionLayer.BONUS, mask, is_trigger=True))
+    return pickup
+
+
+def test_a_body_drives_straight_through_a_static_trigger_untouched():
+    pickup = make_pickup((150, 100))
+    body = make_body((100, 100), velocity=(120, 0), mask=PICKER)
+    events = with_recorder(pickup)
+    physics = make_physics(pickup, body)
+
+    run(physics, 120)  # one second at 120 px/s: in, across and out of the trigger
+
+    assert body.transform.position == Vector2(220, 100)
+    assert velocity_of(body) == Vector2(120, 0)
+    assert tuple(pickup.transform.position) == (150, 100)
+    assert events.events  # the overlap was reported while it lasted
+
+
+def test_an_overlap_is_reported_once_per_step_not_once_per_solver_iteration():
+    pickup = make_pickup((100, 100))
+    body = make_body((105, 100), mask=PICKER)
+    events = with_recorder(pickup)
+    physics = make_physics(pickup, body, solver_iterations=4)
+
+    run(physics, 3)
+
+    assert len(events.events) == 3
+
+
+def test_a_trigger_ignores_bodies_whose_mask_lacks_its_layer():
+    pickup = make_pickup((100, 100))
+    body = make_body((105, 100), mask=EVERYTHING)  # tanks that cannot pick things up
+    events = with_recorder(pickup)
+
+    make_physics(pickup, body).step(STEP)
+
+    assert events.events == []
+
+
+# --- Overlap queries ---------------------------------------------------------------
+
+
+def test_overlap_query_finds_colliders_on_the_requested_layers_only():
+    wall = make_obstacle((100, 100))
+    tank = make_body((200, 100))
+    physics = make_physics(wall, tank)
+    probe = RectangleShape(30, 30)
+
+    assert physics.overlapping(probe, Vector2(110, 100), CollisionLayer.OBSTACLE) == (wall,)
+    assert physics.overlapping(probe, Vector2(110, 100), CollisionLayer.TANK) == ()
+    assert physics.overlapping(probe, Vector2(150, 100), CollisionLayer.OBSTACLE | CollisionLayer.TANK) == ()
+    assert physics.overlapping(probe, Vector2(190, 100), CollisionLayer.OBSTACLE | CollisionLayer.TANK) == (tank,)
+
+
+def test_overlap_query_uses_the_exact_rotated_shape():
+    diamond = make_obstacle((100, 100), size=(40, 40), rotation=45)  # corners reach 28 px out along the axes
+    physics = make_physics(diamond)
+    probe = RectangleShape(4, 4)
+
+    # Inside the diamond's bounding box, but outside the diamond itself.
+    assert physics.overlapping(probe, Vector2(78, 78), CollisionLayer.OBSTACLE) == ()
+    assert physics.overlapping(probe, Vector2(100, 76), CollisionLayer.OBSTACLE) == (diamond,)
+
+
+def test_overlap_query_skips_disabled_and_destroyed_colliders_and_changes_nothing():
+    disabled, destroyed = make_obstacle((100, 100)), make_obstacle((100, 100))
+    collider_of(disabled).enabled = False
+    physics = make_physics(disabled, destroyed)
+    destroyed.destroy()
+
+    assert physics.overlapping(RectangleShape(10, 10), Vector2(100, 100), CollisionLayer.OBSTACLE) == ()
+    assert tuple(disabled.transform.position) == (100, 100)

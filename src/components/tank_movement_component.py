@@ -8,6 +8,7 @@ from input_system.actions import InputAction
 from input_system.player_input import PlayerInput
 from math_utils import move_towards, sign
 from settings import TankMovementSettings
+from status.status_effect import Stat, StatSource
 
 
 class TankMovementComponent(Component):
@@ -43,15 +44,23 @@ class TankMovementComponent(Component):
     sideways velocity (e.g. from being shoved) is dropped, because tracks
     roll forward and backward, not sideways.
 
+    Speed boosts: top speeds and accelerations are the configured values
+    times ``stats.multiplier(MOVEMENT_SPEED)``, recalculated every step.
+    The configuration is never changed, so when a boost ends the tank is
+    simply above its normal top speed and coasts back down to it.
+
     ``enabled = False`` takes the driver's hands off the controls: input is
     ignored and the tank coasts to a stop under the normal inertia rules,
     instead of freezing in place (used when a round is over).
     """
 
-    def __init__(self, player_input: PlayerInput, settings: TankMovementSettings) -> None:
+    def __init__(
+        self, player_input: PlayerInput, settings: TankMovementSettings, stats: Optional[StatSource] = None
+    ) -> None:
         super().__init__()
         self._player_input = player_input
         self._settings = settings
+        self._stats = stats
         self._body: Optional[RigidBodyComponent] = None
         self.enabled = True
 
@@ -65,11 +74,16 @@ class TankMovementComponent(Component):
         move_input = self._player_input.get_axis(InputAction.MOVE) if self.enabled else 0.0
         rotate_input = self._player_input.get_axis(InputAction.ROTATE) if self.enabled else 0.0
 
-        speed = self._next_speed(self.forward_speed, move_input, step)
+        speed = self._next_speed(self.forward_speed, move_input, step, self.speed_multiplier)
         body.velocity = self.game_object.transform.forward * speed
         body.angular_velocity = self._next_angular_velocity(body.angular_velocity, rotate_input, step)
 
-    def _next_speed(self, speed: float, move_input: float, step: float) -> float:
+    @property
+    def speed_multiplier(self) -> float:
+        """How much status effects currently scale top speeds and acceleration (1.0 = normal)."""
+        return self._stats.multiplier(Stat.MOVEMENT_SPEED) if self._stats is not None else 1.0
+
+    def _next_speed(self, speed: float, move_input: float, step: float, multiplier: float) -> float:
         settings = self._settings
         if move_input == 0:
             return move_towards(speed, 0.0, settings.coast_deceleration * step)
@@ -81,6 +95,7 @@ class TankMovementComponent(Component):
             target, acceleration = move_input * settings.max_forward_speed, settings.forward_acceleration
         else:
             target, acceleration = move_input * settings.max_reverse_speed, settings.reverse_acceleration
+        target, acceleration = target * multiplier, acceleration * multiplier
         # Partial stick input lowers the target speed. If the tank is going
         # faster than that, it slows down at the rolling rate rather than braking hard.
         rate = acceleration if abs(target) > abs(speed) else settings.coast_deceleration

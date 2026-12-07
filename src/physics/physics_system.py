@@ -9,9 +9,11 @@ from pygame.math import Vector2
 from components.collider_component import ColliderComponent
 from components.rigid_body_component import RigidBodyComponent
 from game_objects.game_object import GameObject
-from physics.collision_detection import Contact, contact_point, detect_polygon_collision
+from physics.collision_detection import Contact, contact_point, detect_polygon_collision, polygon_bounds
 from physics.collision_event import CollisionEvent
+from physics.collision_layers import CollisionLayer
 from physics.collision_response import remove_velocity_into, resolve_contact
+from physics.shapes import RectangleShape
 from physics.world_bounds import WorldBounds
 
 
@@ -100,6 +102,30 @@ class PhysicsSystem:
         # Objects destroyed by a collision (a shell that hit) leave right away,
         # so nothing outside sees a dead object still registered.
         self._purge_destroyed()
+
+    def overlapping(
+        self, shape: RectangleShape, center: Vector2, layers: CollisionLayer, rotation_degrees: float = 0.0
+    ) -> Tuple[GameObject, ...]:
+        """Registered objects on any of ``layers`` whose colliders overlap ``shape`` placed at ``center``.
+
+        A read-only spatial query: nothing moves and nobody is notified. It
+        uses the same box pre-check and SAT test as ``step``, so "is this
+        spot free?" (e.g. where to put a bonus) is answered by exactly the
+        collision rules the simulation itself uses, not by a second,
+        approximate collision system.
+        """
+        probe = shape.world_polygon(Vector2(center), rotation_degrees)
+        probe_bounds = polygon_bounds(probe)
+        found = []
+        for game_object in self._objects:
+            collider = game_object.get_component(ColliderComponent)
+            if game_object.is_destroyed or not collider.enabled or not collider.layer & layers:
+                continue
+            if not probe_bounds.overlaps(collider.world_bounds()):
+                continue
+            if detect_polygon_collision(probe, collider.world_polygon()) is not None:
+                found.append(game_object)
+        return tuple(found)
 
     @property
     def objects(self) -> Tuple[GameObject, ...]:

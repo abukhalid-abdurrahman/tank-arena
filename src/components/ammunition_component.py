@@ -9,7 +9,7 @@ class AmmunitionComponent(Component):
 
     Kept apart from the weapon on purpose: the weapon decides *how* to
     fire, this decides *whether there is anything to fire*. A future HUD
-    reads it, and a future ammo pickup refills it, without either touching
+    reads it, and the weapon bonus refills it, without either touching
     the weapon.
     """
 
@@ -31,6 +31,14 @@ class AmmunitionComponent(Component):
     @property
     def is_empty(self) -> bool:
         return self._count == 0
+
+    def refill(self, amount: int) -> int:
+        """Add up to ``amount`` rounds (never above the maximum); return how many were added."""
+        if amount < 0:
+            raise ValueError(strings.REFILL_NEGATIVE.format(amount=amount))
+        added = min(amount, self._maximum - self._count)
+        self._count += added
+        return added
 
     def consume(self) -> bool:
         """Use one round; False (and nothing changes) when empty."""

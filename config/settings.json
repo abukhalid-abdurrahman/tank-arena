@@ -30,7 +30,8 @@
           "TANK",
           "OBSTACLE",
           "BOUNDARY",
-          "PROJECTILE"
+          "PROJECTILE",
+          "BONUS"
         ]
       },
       "max_health": 100,
@@ -41,6 +42,7 @@
         "border": 1,
         "low_health_fraction": 0.3
       },
+      "shield_indicator_radius": 46.0,
       "weapon": {
         "cooldown": 0.45,
         "muzzle_offset": {
@@ -193,6 +195,12 @@
           "LARGE_EXPLOSION"
         ],
         "sound": "EXPLOSION"
+      },
+      "bonus_collected": {
+        "effects": [
+          "BULLET_IMPACT"
+        ],
+        "sound": "BONUS_PICKUP"
       }
     },
     "rounds": {
@@ -200,6 +208,53 @@
       "result_duration": 3.0,
       "victory_sound": "VICTORY",
       "draw_sound": "DEFEAT"
+    },
+    "bonuses": {
+      "enabled": true,
+      "initial_delay": 4.0,
+      "spawn_interval": 7.0,
+      "respawn_delay": 5.0,
+      "max_active": 2,
+      "spawn_attempts": 30,
+      "edge_margin": 40.0,
+      "clearance": 40.0,
+      "lifetime": 12.0,
+      "size": 40.0,
+      "collider": {
+        "width": 32.0,
+        "height": 32.0,
+        "offset": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "layer": "BONUS",
+        "mask": [
+          "TANK"
+        ]
+      },
+      "pool": [
+        "HEALTH",
+        "SPEED",
+        "SHIELD",
+        "WEAPON"
+      ],
+      "health": {
+        "sprite": "HEALTH_BONUS",
+        "amount": 40.0
+      },
+      "speed": {
+        "sprite": "SPEED_BOOST_BONUS",
+        "multiplier": 1.5,
+        "duration": 6.0
+      },
+      "shield": {
+        "sprite": "DEFENSIVE_SHIELD_BONUS",
+        "duration": 5.0
+      },
+      "weapon": {
+        "sprite": "WEAPON_UPGRADE_BONUS",
+        "ammunition": 15
+      }
     },
     "players": [
       {

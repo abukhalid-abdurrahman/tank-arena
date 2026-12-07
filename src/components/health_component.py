@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Callable, List, Optional
 
 import strings
 from components.component import Component
+from status.status_effect import Stat, StatSource
 
 if TYPE_CHECKING:
     from game_objects.game_object import GameObject
@@ -36,14 +37,22 @@ class HealthComponent(Component):
     destroying a tank whose health ran out. Health
     itself does not destroy its owner. What "zero health" means is a game
     rule decided elsewhere.
+
+    Incoming damage is scaled by the optional ``stats`` source
+    (``Stat.DAMAGE_TAKEN``): a shield sets it to 0. Health only asks for the
+    multiplier, so it knows nothing about shields or bonuses.
+
+    ``heal`` restores health up to the maximum but never revives: a
+    depleted object stays depleted.
     """
 
-    def __init__(self, maximum: float) -> None:
+    def __init__(self, maximum: float, stats: Optional[StatSource] = None) -> None:
         super().__init__()
         if maximum <= 0:
             raise ValueError(strings.HEALTH_NOT_POSITIVE.format(maximum=maximum))
         self._maximum = maximum
         self._current = maximum
+        self._stats = stats
         self._listeners: List[HealthListener] = []
 
     @property
@@ -71,17 +80,29 @@ class HealthComponent(Component):
             self._listeners.remove(listener)
 
     def take_damage(self, amount: float, source: Optional["GameObject"] = None) -> float:
-        """Lose up to ``amount`` health (never below zero) and return how much was actually lost."""
+        """Lose up to ``amount`` health (scaled by DAMAGE_TAKEN, never below zero); return what was lost."""
         if amount < 0:
             raise ValueError(strings.DAMAGE_NEGATIVE.format(amount=amount))
+        scale = self._stats.multiplier(Stat.DAMAGE_TAKEN) if self._stats is not None else 1.0
+        return -self._change_to(max(0.0, self._current - amount * scale), source)
+
+    def heal(self, amount: float, source: Optional["GameObject"] = None) -> float:
+        """Restore up to ``amount`` health (never above the maximum, never from zero); return what was restored."""
+        if amount < 0:
+            raise ValueError(strings.HEAL_NEGATIVE.format(amount=amount))
+        if self.is_depleted:
+            return 0.0
+        return self._change_to(min(self._maximum, self._current + amount), source)
+
+    def _change_to(self, new_value: float, source: Optional["GameObject"]) -> float:
+        """Set health, notify listeners if it changed, and return the signed change."""
         previous = self._current
-        self._current = max(0.0, previous - amount)
-        lost = previous - self._current
-        if lost > 0:
-            event = HealthChanged(previous, self._current, self._maximum, source)
+        self._current = new_value
+        if new_value != previous:
+            event = HealthChanged(previous, new_value, self._maximum, source)
             for listener in tuple(self._listeners):
                 listener(event)
-        return lost
+        return new_value - previous
 
     def on_destroy(self) -> None:
         self._listeners.clear()

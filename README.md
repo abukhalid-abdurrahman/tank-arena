@@ -40,6 +40,10 @@ Implemented so far:
   `PLAYER 2 WINS` or `DRAW`) is shown with a countdown and a victory or draw
   jingle, and the next round starts automatically from a clean state. There
   is no match score or best-of-N.
+- Bonuses: health, speed, shield and weapon (ammunition) pickups appear at
+  random free spots during a round, are collected by driving over them and
+  expire if nobody takes them. Speed and shield are timed effects; a shield
+  shows a bubble around the tank that blinks before it ends.
 - Audio: central `AudioMixer` with separate effects and music volumes, mute
   (the `M` key by default), background music declared per scene, and
   independent engine loops per tank.
@@ -72,6 +76,8 @@ tanks-arena/
 │   ├── audio/              # AudioMixer (sound effects, loops, music, volumes, mute), mute hotkey
 │   ├── combat/             # cooldown, muzzle pose, launch contract, impact event, damage eligibility
 │   ├── rounds/             # RoundReferee (who won), RoundLifecycle (round phases and timing)
+│   ├── bonuses/            # BonusType, Bonus entity, BonusEffects (rules), BonusFactory, BonusSpawner
+│   ├── status/             # Stat, StatusEffect: timed stat multipliers (speed boost, shield)
 │   ├── effects/            # animation clips/player, effect factory, combat effects, particles, ground decals
 │   ├── input_system/       # actions, axis math, devices, sources, PlayerInput, InputSystem
 │   └── ui/                 # colors, image scaling, text rendering, dots animation, round result banner
@@ -142,11 +148,12 @@ Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
 |---------|---------|---------|
 | `collider.width` / `.height` | 56 / 66 | hull size in world pixels (independent of the sprite) |
 | `collider.offset` | `{x: 0, y: 2}` | hull center relative to the tank center, in tank-local axes |
-| `collider.layer` / `.mask` | `TANK` / `[TANK, OBSTACLE, BOUNDARY, PROJECTILE]` | what the tank is, what it collides with (`CollisionLayer` names) |
+| `collider.layer` / `.mask` | `TANK` / `[TANK, OBSTACLE, BOUNDARY, PROJECTILE, BONUS]` | what the tank is, what it collides with (`CollisionLayer` names) |
 | `max_health` | 100 | hit points; every round starts at full health |
 | `health_bar.width` / `height` / `border` | 56 / 7 / 1 | bar size in screen pixels (not scaled with the tank) |
 | `health_bar.offset` | 48 | px from the tank center straight up the screen to the bar center |
 | `health_bar.low_health_fraction` | 0.3 | at or below this share of health the bar turns red |
+| `shield_indicator_radius` | 46 | radius in px of the bubble drawn while a shield bonus is active |
 | `movement.forward_acceleration` / `reverse_acceleration` | 240 / 170 | how quickly speed builds up |
 | `movement.max_forward_speed` / `max_reverse_speed` | 190 / 110 | top speeds |
 | `movement.brake_deceleration` | 520 | slowing down when input opposes motion |
@@ -192,7 +199,8 @@ Speeds are in px/s, accelerations in px/s², angles in degrees/s and deg/s².
 
 `target_hit` (a hit that dealt damage, sound `PLAYER_DAMAGE`), `obstacle_hit`
 (anything else, sound `PROJECTILE_IMPACT`) and `tank_destroyed` (large smoke
-and explosion, sound `EXPLOSION`) are *effect bursts*. Each lists which
+and explosion, sound `EXPLOSION`) and `bonus_collected` (a spark, sound
+`BONUS_PICKUP`) are *effect bursts*. Each lists which
 effects to spawn, drawn in order (`EffectId` names), and which `sound` to play.
 
 ### Rounds (`battle.rounds` section)
@@ -202,6 +210,27 @@ effects to spawn, drawn in order (`EffectId` names), and which `sound` to play.
 | `ending_duration` | 1.5 | seconds from the deciding hit until the result appears (explosion plays out, survivor rolls to a stop) |
 | `result_duration` | 3.0 | seconds the result is shown before the next round starts |
 | `victory_sound` / `draw_sound` | `VICTORY` / `DEFEAT` | `SoundId` played when the result appears |
+
+### Bonuses (`battle.bonuses` section)
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `enabled` | true | spawn bonuses at all |
+| `initial_delay` | 4.0 | seconds into a round before the first bonus |
+| `spawn_interval` | 7.0 | seconds between spawns while the arena is below `max_active` |
+| `respawn_delay` | 5.0 | minimum seconds after a bonus is collected or expires before the next spawn |
+| `max_active` | 2 | bonuses lying in the arena at the same time (1–16) |
+| `spawn_attempts` | 30 | random spots tried per spawn; if none is free the spawn is skipped |
+| `edge_margin` | 40 | px between a bonus collider and the arena edge |
+| `clearance` | 40 | px of free space required around a new bonus (tanks, walls, shells, bonuses) |
+| `lifetime` | 12.0 | seconds an uncollected bonus stays in the arena |
+| `size` | 40 | on-screen size of the pickup sprite |
+| `collider` | 32×32, `BONUS` / `[TANK]` | pickup trigger area (always a trigger: nothing is pushed) |
+| `pool` | all four types | `BonusType` names to choose from uniformly; repeat a name to make it more likely |
+| `health.sprite` / `amount` | `HEALTH_BONUS` / 40 | health restored (never above maximum) |
+| `speed.sprite` / `multiplier` / `duration` | `SPEED_BOOST_BONUS` / 1.5 / 6.0 | top speed and acceleration factor, seconds |
+| `shield.sprite` / `duration` | `DEFENSIVE_SHIELD_BONUS` / 5.0 | seconds without taking damage |
+| `weapon.sprite` / `ammunition` | `WEAPON_UPGRADE_BONUS` / 15 | rounds added (never above maximum) |
 
 ### Audio (`audio` section)
 
@@ -327,6 +356,17 @@ adding one dataclass field there; the loader validates it automatically.
   `TeamComponent`, `AmmunitionComponent`, `WeaponComponent`,
   `ProjectileComponent`, `LifetimeComponent`, `MuzzleFlashComponent`,
   `WeaponSoundComponent`, `AnimationComponent`.
+- **Render layers**: a GameObject subclass declares `render_layer`
+  (`PICKUPS` under `DEFAULT`). The collection draws lower layers first and
+  keeps insertion order within a layer, so bonuses lie under the tanks.
+- **Runtime creation**: objects created during play (shells, effects,
+  bonuses) are built by their factory and registered through the scene's
+  single `_spawn` function: into the object collection (update, render,
+  cleanup) and, if they have a collider, into physics. Both registrations
+  ignore duplicates. Objects added during an update start updating on the
+  next frame; destroyed objects leave physics at the next step and the
+  collection after the update pass, so no loop ever changes the list it is
+  iterating.
 - **`Tank`** derives from `GameObject` and only declares its composition and
   owner (`player_id`). `TankFactory` builds tanks from `PlayerSettings` and
   prepares the shared effect images once, so the Tank class contains no
@@ -413,7 +453,13 @@ BattleScene.update(dt)
   (other object, normal, depth, estimated contact point) through
   `Component.on_collision`. Physics reports *who touched whom*; components
   decide what it means. Objects destroyed by a collision leave the
-  simulation in the same step.
+  simulation in the same step. An overlap is reported once per step for as
+  long as it lasts; enter/exit events were not added because nothing needs
+  them yet (a bonus is gone on first use).
+- **Overlap query**: `PhysicsSystem.overlapping(shape, center, layers)`
+  answers "what is in this area?" with the same box pre-check and SAT test
+  as the simulation. Nothing moves and nobody is notified. The bonus
+  spawner uses it to find free spots.
 
 ## Combat system
 
@@ -560,6 +606,63 @@ ENDING   ──(ending_duration)──▶ RESULT ──(result_duration)──�
   configuration again, and no list of fields to reset can go stale. The
   music keeps playing because both scenes declare the same track.
 
+## Bonuses
+
+```
+BonusSpawner (round FIGHTING only) ── free spot? PhysicsSystem.overlapping
+   └─ BonusFactory.create → Bonus (sprite + trigger collider + BonusComponent) → scene _spawn
+PhysicsSystem.step → tank overlaps bonus trigger → BonusComponent.on_collision
+   │  state AVAILABLE?  BonusEffects.apply(type, tank) used it up?
+   │  → state COLLECTED, bonus destroyed (leaves physics and rendering)
+   └─ BonusCollected event → CombatEffects → spark + BONUS_PICKUP sound
+```
+
+| Bonus | Effect | Repeat pickup | Not used up when |
+|-------|--------|---------------|------------------|
+| Health | `HealthComponent.heal(amount)`, never above maximum, never revives | — | health is full |
+| Speed | timed `MOVEMENT_SPEED` ×1.5 | refreshes the duration | — |
+| Shield | timed `DAMAGE_TAKEN` ×0; bubble around the tank | refreshes the duration | — |
+| Weapon | `AmmunitionComponent.refill(15)`, never above maximum | — | ammunition is full |
+
+- **One `BonusType` enum plus configuration**, not a class per bonus. The
+  four bonuses differ in numbers, sprite and one rule each
+  (`BonusEffects`).
+- **Bonus state** (`BonusState`): `AVAILABLE` → `COLLECTED` or `EXPIRED`,
+  both final. The first eligible overlap wins; the bonus object is
+  destroyed at once, so a second tank in the same step, or the next step,
+  finds nothing to collect. A bonus a tank cannot use (full health) stays
+  and is taken the moment it can be.
+- **Two different clocks**: the bonus's *world lifetime* (how long the
+  pickup lies in the arena, `BonusComponent`) and the *effect duration*
+  (how long a collected speed boost or shield lasts, the tank's
+  `StatusEffectsComponent`).
+- **Status effects and stat multipliers** (`status/`,
+  `StatusEffectsComponent`): an effect is a set of multipliers with a
+  duration. Components keep their configured base values and ask for the
+  current multiplier each time: movement multiplies top speeds and
+  accelerations by `MOVEMENT_SPEED`, health multiplies incoming damage by
+  `DAMAGE_TAKEN`. An expired effect is removed, and the value returns to
+  normal by itself. Nothing is ever "undone", so nothing can be left
+  changed. Different effects multiply; the same effect again refreshes.
+- **The shield works on damage, not on collisions**: shells still hit and
+  stop on a shielded tank (shown as an obstacle hit, sparks and the impact
+  sound), but the hit removes no health.
+- **Eligibility is a capability**: only an active object with a
+  `StatusEffectsComponent` can collect, so shells, walls and effects never
+  do, without `isinstance(Tank)` checks.
+- **Spawning** (`BonusSpawner`): one countdown driven by frame time. First
+  spawn after `initial_delay`, then every `spawn_interval` while below
+  `max_active` (paused while full). After a collection or expiry the next
+  spawn waits at least `respawn_delay`. Positions are random within the
+  arena minus `edge_margin`, checked against tanks, obstacles, shells and
+  bonuses with the collider grown by `clearance`. At most `spawn_attempts`
+  spots are tried. Randomness comes from an injected `random.Random`, so
+  tests are deterministic.
+- **Rounds**: the spawner only runs while the round is FIGHTING. When the
+  round is decided, the remaining bonuses are removed and every tank's
+  effects are cleared. The next round is a fresh scene: a new spawner, no
+  bonuses, tanks at their base values.
+
 ## Architectural decisions
 
 - **Settings load before the window, assets load inside the loop.** The
@@ -622,6 +725,18 @@ ENDING   ──(ending_duration)──▶ RESULT ──(result_duration)──�
 - **The health bar polls instead of subscribing.** It is drawn every frame
   anyway, and reading two numbers needs no subscription to keep in sync or
   release.
+- **Base values plus multipliers for temporary changes.** A speed boost
+  never writes into the tank's settings; the effective value is computed.
+  That makes expiry trivially correct and keeps configuration immutable.
+  A general modifier framework (additive modifiers, priorities, stacking
+  rules) was left out: two multiplicative stats cover every bonus.
+- **No generic `ObjectFactory`.** The scene's `_spawn` already is the one
+  registration point, and per-kind factories (`ProjectileFactory`,
+  `EffectFactory`, `BonusFactory`, `TankFactory`) each build one kind of
+  object. A generic factory would only add an indirection.
+- **Spawn checks reuse the physics query.** Free-spot checks use the same
+  colliders and SAT test as the simulation, so a spot that looks free to
+  the spawner is free to the physics too.
 - **No object pooling for projectiles and effects (yet).** A few objects per
   second do not justify it. Creation goes through factories, so a pool can
   be added there without changing callers.

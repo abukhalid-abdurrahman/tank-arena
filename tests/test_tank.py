@@ -18,7 +18,9 @@ from components.engine_sound_component import EngineSoundComponent
 from components.health_bar_component import HealthBarComponent
 from components.health_component import HealthComponent
 from components.rigid_body_component import RigidBodyComponent
+from components.shield_indicator_component import ShieldIndicatorComponent
 from components.sprite_component import SpriteComponent
+from components.status_effects_component import StatusEffectsComponent
 from components.tank_movement_component import TankMovementComponent
 from components.track_marks_component import TrackMarksComponent
 from components.muzzle_flash_component import MuzzleFlashComponent
@@ -81,6 +83,8 @@ def test_tank_is_composed_of_physics_movement_combat_effects_and_presentation():
         MuzzleFlashComponent,
         HealthBarComponent,
         WeaponSoundComponent,
+        StatusEffectsComponent,
+        ShieldIndicatorComponent,
     ):
         assert tank.has_component(component_type), component_type.__name__
 

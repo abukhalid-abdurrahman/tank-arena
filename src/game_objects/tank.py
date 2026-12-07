@@ -19,7 +19,9 @@ from components.health_bar_component import HealthBarComponent
 from components.health_component import HealthComponent
 from components.muzzle_flash_component import MuzzleFlashComponent
 from components.rigid_body_component import RigidBodyComponent
+from components.shield_indicator_component import ShieldIndicatorComponent
 from components.sprite_component import SpriteComponent
+from components.status_effects_component import StatusEffectsComponent
 from components.tank_movement_component import TankMovementComponent
 from components.team_component import TeamComponent
 from components.track_marks_component import TrackMarksComponent
@@ -42,6 +44,7 @@ class TankVisuals:
     track_stamp: pygame.Surface
     dust_frames: Tuple[pygame.Surface, ...]
     muzzle_flash: AnimationClip
+    shield_ring: pygame.Surface
 
 
 class Tank(GameObject):
@@ -53,10 +56,13 @@ class Tank(GameObject):
     ==========================  ===============================================
     component                   responsibility
     ==========================  ===============================================
+    StatusEffectsComponent      timed bonus effects (speed boost, shield)
     RigidBodyComponent          velocity and mass (makes the tank dynamic)
     ColliderComponent           solid hull footprint for the PhysicsSystem
     TankMovementComponent       player input -> velocity, with inertia
+                                (top speed scaled by status effects)
     HealthComponent             hit points; others subscribe to changes
+                                (damage scaled by status effects)
     DestructibleComponent       destroys the tank when health runs out
     TeamComponent               which side the tank fights for (its player)
     AmmunitionComponent         finite supply of shells
@@ -65,6 +71,7 @@ class Tank(GameObject):
     DustComponent               dust puffs behind the tracks
     SpriteComponent             draws the hull
     MuzzleFlashComponent        flash at the barrel after each shot
+    ShieldIndicatorComponent    bubble around the tank while shielded
     HealthBarComponent          remaining health, drawn above the tank
     AudioComponent              owns sound playback and loop lifetime
     EngineSoundComponent        engine/track loudness from motion
@@ -100,6 +107,7 @@ class Tank(GameObject):
         weapon_settings = settings.weapon
         ammunition = weapon_settings.ammunition
 
+        status = self.add_component(StatusEffectsComponent())
         self.add_component(RigidBodyComponent(settings.mass))
         self.add_component(
             ColliderComponent(
@@ -109,8 +117,8 @@ class Tank(GameObject):
                 offset=Vector2(collider.offset.x, collider.offset.y),
             )
         )
-        self.add_component(TankMovementComponent(player_input, movement))
-        health = self.add_component(HealthComponent(settings.max_health))
+        self.add_component(TankMovementComponent(player_input, movement, status))
+        health = self.add_component(HealthComponent(settings.max_health, status))
         self.add_component(DestructibleComponent(health, on_destroyed))
         self.add_component(TeamComponent(player_id))
         self.add_component(AmmunitionComponent(ammunition.maximum, ammunition.initial))
@@ -119,6 +127,7 @@ class Tank(GameObject):
         self.add_component(DustComponent(visuals.dust_frames, settings.dust, movement.max_forward_speed, rng))
         self.add_component(SpriteComponent(visuals.sprite))
         self.add_component(MuzzleFlashComponent(weapon, visuals.muzzle_flash))
+        self.add_component(ShieldIndicatorComponent(status, visuals.shield_ring))
         self.add_component(HealthBarComponent(health, settings.health_bar))
         tank_audio = self.add_component(AudioComponent(audio))
         self.add_component(
@@ -138,3 +147,7 @@ class Tank(GameObject):
         """
         self.get_component(TankMovementComponent).enabled = False
         self.get_component(WeaponComponent).enabled = False
+
+    def clear_status_effects(self) -> None:
+        """End every bonus effect now, so nothing outlasts the round it was collected in."""
+        self.get_component(StatusEffectsComponent).clear()

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from bonuses.bonus_type import BonusType
 from paths import SETTINGS_FILE
 from physics.collision_layers import CollisionLayer
 from resources.asset_catalog import SoundId, SpriteId
@@ -437,5 +438,38 @@ def test_round_and_health_bar_sections_are_loaded(tmp_path):
 def test_invalid_round_and_health_bar_settings_are_rejected(tmp_path, battle, expected_message):
     with pytest.raises(SettingsError) as error:
         load_settings(write_settings(tmp_path, {"battle": battle}))
+
+    assert expected_message in str(error.value)
+
+
+def test_bonus_section_is_loaded(tmp_path):
+    bonuses = {
+        "max_active": 4,
+        "pool": ["SHIELD", "SHIELD", "HEALTH"],
+        "speed": {"multiplier": 2.0, "duration": 3},
+        "weapon": {"ammunition": 5},
+    }
+
+    loaded = load_settings(write_settings(tmp_path, {"battle": {"bonuses": bonuses}})).battle.bonuses
+
+    assert loaded.max_active == 4
+    assert loaded.pool == (BonusType.SHIELD, BonusType.SHIELD, BonusType.HEALTH)
+    assert (loaded.speed.multiplier, loaded.speed.duration, loaded.weapon.ammunition) == (2.0, 3, 5)
+
+
+@pytest.mark.parametrize(
+    ("bonuses", "expected_message"),
+    [
+        pytest.param({"max_active": 0}, "bonuses.max_active' must be >= 1", id="no bonuses allowed"),
+        pytest.param({"spawn_attempts": 0}, "bonuses.spawn_attempts' must be >= 1", id="no attempts"),
+        pytest.param({"pool": []}, "bonuses.pool' must contain at least 1", id="empty pool"),
+        pytest.param({"pool": ["LASER"]}, "must be one of", id="unknown type"),
+        pytest.param({"speed": {"multiplier": 0.5}}, "speed.multiplier' must be >= 1", id="slowdown"),
+        pytest.param({"shield": {"duration": 0}}, "shield.duration' must be >= 0.1", id="instant shield"),
+    ],
+)
+def test_invalid_bonus_settings_are_rejected(tmp_path, bonuses, expected_message):
+    with pytest.raises(SettingsError) as error:
+        load_settings(write_settings(tmp_path, {"battle": {"bonuses": bonuses}}))
 
     assert expected_message in str(error.value)

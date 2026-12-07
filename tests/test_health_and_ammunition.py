@@ -131,3 +131,90 @@ def test_depletion_is_reported_exactly_once():
 
     assert len(depleted) == 1
     assert (lost_afterwards, health.current) == (0, 0)
+
+
+class FixedStats:
+    """A StatSource with constant multipliers."""
+
+    def __init__(self, **multipliers):
+        self._multipliers = multipliers
+
+    def multiplier(self, stat):
+        return self._multipliers.get(stat.name, 1.0)
+
+
+@pytest.mark.parametrize(
+    ("damage_taken", "expected_health"),
+    [(1.0, 80), (0.5, 90), (0.0, 100)],
+    ids=["normal", "half damage", "shielded"],
+)
+def test_incoming_damage_is_scaled_by_the_damage_taken_stat(damage_taken, expected_health):
+    health = GameObject().add_component(HealthComponent(100, FixedStats(DAMAGE_TAKEN=damage_taken)))
+
+    health.take_damage(20)
+
+    assert health.current == expected_health
+
+
+def test_shielded_damage_is_silent():
+    health = GameObject().add_component(HealthComponent(100, FixedStats(DAMAGE_TAKEN=0.0)))
+    changes = []
+    health.subscribe(changes.append)
+
+    assert health.take_damage(50) == 0
+    assert changes == []
+
+
+@pytest.mark.parametrize(
+    ("damage", "heal", "expected_health", "expected_restored"),
+    [
+        pytest.param(50, 30, 80, 30, id="partial heal"),
+        pytest.param(50, 80, 100, 50, id="capped at maximum"),
+        pytest.param(0, 30, 100, 0, id="full health gains nothing"),
+        pytest.param(100, 30, 0, 0, id="no revival from zero"),
+    ],
+)
+def test_healing_restores_health_within_bounds(damage, heal, expected_health, expected_restored):
+    health = attached_health()
+    health.take_damage(damage)
+
+    restored = health.heal(heal)
+
+    assert (health.current, restored) == (expected_health, expected_restored)
+
+
+def test_healing_is_published_like_any_other_change():
+    health = attached_health()
+    health.take_damage(50)
+    changes = []
+    health.subscribe(changes.append)
+
+    health.heal(20)
+
+    (change,) = changes
+    assert (change.previous, change.current) == (50, 70)
+
+
+def test_negative_healing_is_rejected():
+    with pytest.raises(ValueError, match="Healing cannot be negative"):
+        attached_health().heal(-1)
+
+
+@pytest.mark.parametrize(
+    ("spent", "refill", "expected_count", "expected_added"),
+    [(10, 5, 25, 5), (10, 15, 30, 10), (0, 15, 30, 0)],
+    ids=["partial refill", "capped at maximum", "full supply gains nothing"],
+)
+def test_refilling_ammunition_stays_within_the_maximum(spent, refill, expected_count, expected_added):
+    ammunition = GameObject().add_component(AmmunitionComponent(maximum=30, initial=30))
+    for _ in range(spent):
+        ammunition.consume()
+
+    added = ammunition.refill(refill)
+
+    assert (ammunition.count, added) == (expected_count, expected_added)
+
+
+def test_negative_refill_is_rejected():
+    with pytest.raises(ValueError, match="Refill amount cannot be negative"):
+        GameObject().add_component(AmmunitionComponent(maximum=30, initial=0)).refill(-1)

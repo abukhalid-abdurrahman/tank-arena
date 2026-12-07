@@ -22,6 +22,7 @@ from typing import Tuple
 import strings
 from resources.asset_catalog import SpriteId
 from settings.audio_settings import AudioSettings
+from settings.bonus_settings import BonusSettings
 from settings.combat_settings import CombatEffectsSettings
 from settings.input_settings import InputSettings
 from settings.physics_settings import PhysicsSettings
@@ -106,12 +107,13 @@ DEFAULT_PLAYERS = (
 
 @dataclass(frozen=True)
 class BattleSettings:
-    """Setup of a battle: physics, shared tank parameters, combat effects, rounds and one entry per player."""
+    """Setup of a battle: physics, tanks, combat effects, rounds, bonuses and one entry per player."""
 
     physics: PhysicsSettings = field(default_factory=PhysicsSettings)
     tank: TankSettings = field(default_factory=TankSettings)
     effects: CombatEffectsSettings = field(default_factory=CombatEffectsSettings)
     rounds: RoundSettings = field(default_factory=RoundSettings)
+    bonuses: BonusSettings = field(default_factory=BonusSettings)
     players: Tuple[PlayerSettings, ...] = bounded(DEFAULT_PLAYERS, minimum=PLAYER_COUNT, maximum=PLAYER_COUNT)
 
     def __post_init__(self) -> None:

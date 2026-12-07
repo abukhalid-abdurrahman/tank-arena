@@ -138,6 +138,11 @@ class CombatEffectsSettings:
         )
     )
 
+    # A bonus picked up by a tank.
+    bonus_collected: EffectBurstSettings = field(
+        default_factory=lambda: EffectBurstSettings(effects=(EffectId.BULLET_IMPACT,), sound=SoundId.BONUS_PICKUP)
+    )
+
     def effect(self, effect_id: EffectId) -> EffectSettings:
         return self._by_id()[effect_id]
 

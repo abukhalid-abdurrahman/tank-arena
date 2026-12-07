@@ -3,15 +3,21 @@
 Current state: both players drive their tanks around an empty arena and
 shoot at each other. Tanks collide with each other and the window edges;
 shells damage the enemy tank, and a tank with no health left explodes and
-is removed. The last tank standing wins the round (both destroyed in the
+is removed. Bonuses appear during the fight and are collected by driving
+over them. The last tank standing wins the round (both destroyed in the
 same frame: a draw), the result is shown, and the next round starts.
 """
 
+import random
 from typing import Callable, Dict, Optional, Tuple
 
 import pygame
+from pygame.math import Vector2
 
 from audio.audio_mixer import AudioMixer
+from bonuses.bonus_effects import BonusEffects
+from bonuses.bonus_factory import BonusFactory
+from bonuses.bonus_spawner import BonusSpawner
 from components.collider_component import ColliderComponent
 from components.destructible_component import Destroyed
 from effects.effect_factory import EffectFactory
@@ -25,7 +31,9 @@ from game_objects.tank import Tank
 from game_objects.tank_factory import TankFactory
 from input_system.input_system import InputSystem
 from physics.fixed_timestep import FixedTimestep
+from physics.collision_layers import CollisionLayer, combine_layers
 from physics.physics_system import PhysicsSystem
+from physics.shapes import RectangleShape
 from physics.world_bounds import WorldBounds
 from resources.asset_catalog import MusicId
 from resources.resource_manager import ResourceManager
@@ -39,6 +47,11 @@ from ui.round_result_banner import RoundResultBanner
 # A new round is a fresh Battle scene: the SceneManager builds every scene
 # from scratch, so nothing from the previous round can leak into the next.
 NEXT_ROUND_SCENE = SceneId.BATTLE
+
+# A new bonus needs a spot free of everything solid and of other bonuses.
+BONUS_BLOCKING_LAYERS = combine_layers(
+    (CollisionLayer.TANK, CollisionLayer.OBSTACLE, CollisionLayer.PROJECTILE, CollisionLayer.BONUS)
+)
 
 
 class BattleScene(Scene):
@@ -61,12 +74,17 @@ class BattleScene(Scene):
 
     * ``_spawn`` is the single way new objects (shells, explosions) enter
       the battle: into the object collection and, if solid, into physics,
-    * projectile impacts go to CombatEffects; a destroyed tank goes to
-      CombatEffects (explosion) *and* to the round (elimination),
+    * projectile impacts and collected bonuses go to CombatEffects; a
+      destroyed tank goes to CombatEffects (explosion) *and* to the round
+      (elimination),
+    * the BonusSpawner runs only while the round is FIGHTING; it creates
+      bonuses through BonusFactory and ``_spawn``, and asks the
+      PhysicsSystem whether a spot is free,
     * entering a round phase triggers the scene's reaction to it
-      (``_phase_reactions``): ENDING locks the controls and removes shells
-      still in flight, RESULT shows and announces the outcome, FINISHED
-      asks the SceneManager for a fresh Battle scene: the next round.
+      (``_phase_reactions``): ENDING locks the controls, ends bonus effects
+      and removes shells and bonuses, RESULT shows and announces the
+      outcome, FINISHED asks the SceneManager for a fresh Battle scene:
+      the next round.
 
     One scene instance is one round. Restarting by rebuilding the scene,
     rather than resetting health, ammunition, cooldowns, positions, shells,
@@ -84,6 +102,7 @@ class BattleScene(Scene):
         input_system: InputSystem,
         world_size: Tuple[int, int],
         audio: AudioMixer,
+        rng: Optional[random.Random] = None,
     ) -> None:
         self._resources = resources
         self._audio = audio
@@ -100,6 +119,8 @@ class BattleScene(Scene):
         self._game_objects = GameObjectCollection()
         self._round = RoundLifecycle((player.player_id for player in settings.players), settings.rounds)
         self._world_size = world_size
+        self._rng = rng or random.Random()
+        self._bonus_spawner: Optional[BonusSpawner] = None
         # Built in on_enter, which is where a scene fetches its assets.
         self._combat_effects: Optional[CombatEffects] = None
         self._result_banner: Optional[RoundResultBanner] = None
@@ -141,6 +162,20 @@ class BattleScene(Scene):
         )
         for player in self._settings.players:
             self._spawn(tanks.create(player, self._input_system.player(player.player_id)))
+        bonuses = BonusFactory(
+            self._settings.bonuses,
+            self._resources,
+            BonusEffects(self._settings.bonuses),
+            self._spawn,
+            on_collected=combat_effects.on_bonus_collected,
+        )
+        self._bonus_spawner = BonusSpawner(
+            self._settings.bonuses, self._world_size, bonuses.create, self._area_is_free, self._rng
+        )
+
+    @property
+    def bonus_spawner(self) -> Optional[BonusSpawner]:
+        return self._bonus_spawner
 
     def on_exit(self) -> None:
         # Destroying the objects also stops their engine loops and drops them
@@ -153,6 +188,8 @@ class BattleScene(Scene):
             self._game_objects.fixed_update(step)
             self._physics.step(step)
         self._game_objects.update(delta_time)
+        if self._round.phase is RoundPhase.FIGHTING and self._bonus_spawner is not None:
+            self._bonus_spawner.update(delta_time)
 
         entered_phase = self._round.update(delta_time)
         reaction = self._phase_reactions.get(entered_phase) if entered_phase is not None else None
@@ -175,12 +212,18 @@ class BattleScene(Scene):
 
     def _end_combat(self) -> None:
         # The survivor keeps rolling to a stop and the wreck's explosion keeps
-        # playing, but nobody can steer, shoot or deal damage any more.
+        # playing, but nobody can steer, shoot, deal damage or pick anything up.
         for tank in self.tanks:
             tank.lock_controls()
+            tank.clear_status_effects()
         for game_object in self._game_objects:
             if isinstance(game_object, Projectile):
                 game_object.destroy()
+        if self._bonus_spawner is not None:
+            self._bonus_spawner.remove_all()
+
+    def _area_is_free(self, shape: RectangleShape, center: Vector2) -> bool:
+        return not self._physics.overlapping(shape, center, BONUS_BLOCKING_LAYERS)
 
     def _announce_result(self) -> None:
         outcome = self._round.outcome

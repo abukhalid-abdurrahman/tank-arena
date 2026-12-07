@@ -6,6 +6,7 @@ from pygame.math import Vector2
 
 from audio.audio_mixer import AudioMixer
 from combat.impact import ImpactKind, ProjectileImpact
+from components.bonus_component import BonusCollected
 from components.destructible_component import Destroyed
 from effects.effect_factory import EffectFactory
 from game_objects.game_object import GameObject
@@ -15,11 +16,11 @@ SpawnFunction = Callable[[GameObject], None]
 
 
 class CombatEffects:
-    """Listener for combat events (Observer pattern): impacts and destroyed objects.
+    """Listener for battle events (Observer pattern): impacts, destroyed objects, collected bonuses.
 
     Gameplay code only reports *what happened* (``ProjectileImpact``,
-    ``Destroyed``). This class decides what it looks and sounds like, from
-    configuration: an "effect burst" is a list of animations to spawn plus
+    ``Destroyed``, ``BonusCollected``). This class decides what it looks and
+    sounds like, from configuration: an "effect burst" is a list of animations to spawn plus
     one sound.
 
     Effects are spawned as their own short-lived GameObjects at the event's
@@ -50,6 +51,9 @@ class CombatEffects:
 
     def on_destroyed(self, destroyed: Destroyed) -> None:
         self._play_burst(self._settings.tank_destroyed, destroyed.position)
+
+    def on_bonus_collected(self, collected: BonusCollected) -> None:
+        self._play_burst(self._settings.bonus_collected, collected.position)
 
     def _play_burst(self, burst: EffectBurstSettings, position: Vector2) -> None:
         for effect_id in burst.effects:

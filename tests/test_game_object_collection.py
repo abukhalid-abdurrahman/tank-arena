@@ -1,5 +1,7 @@
+import pygame
+
 from components.component import Component
-from game_objects.game_object import GameObject
+from game_objects.game_object import GameObject, RenderLayer
 from game_objects.game_object_collection import GameObjectCollection
 
 
@@ -92,3 +94,38 @@ def test_destroy_all_destroys_and_forgets_every_object():
 
     assert len(collection) == 0
     assert first.is_destroyed and second.is_destroyed
+
+
+class DrawOrderRecorder(Component):
+    def __init__(self, name, drawn):
+        super().__init__()
+        self._name, self._drawn = name, drawn
+
+    def render(self, surface):
+        self._drawn.append(self._name)
+
+
+class Pickup(GameObject):
+    render_layer = RenderLayer.PICKUPS
+
+
+def test_lower_render_layers_are_drawn_first_then_insertion_order():
+    drawn = []
+    collection = GameObjectCollection()
+    for name, kind in (("tank", GameObject), ("bonus", Pickup), ("shell", GameObject), ("late bonus", Pickup)):
+        collection.add(kind()).add_component(DrawOrderRecorder(name, drawn))
+
+    collection.render(pygame.Surface((10, 10)))
+
+    assert drawn == ["bonus", "late bonus", "tank", "shell"]
+
+
+def test_adding_the_same_object_twice_registers_it_once():
+    collection = GameObjectCollection()
+    game_object = GameObject()
+
+    collection.add(game_object)
+    collection.add(game_object)
+
+    assert len(collection) == 1
+

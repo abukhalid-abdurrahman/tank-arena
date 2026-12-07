@@ -67,6 +67,9 @@ AMMUNITION_INVALID = "Ammunition needs maximum >= 1 and 0 <= initial <= maximum,
 HEALTH_NOT_POSITIVE = "Maximum health must be positive, got {maximum}."
 DAMAGE_NEGATIVE = "Damage cannot be negative, got {amount}."
 DURATION_NEGATIVE = "Duration cannot be negative, got {duration}."
+DURATION_NOT_POSITIVE = "Duration must be positive, got {duration}."
+HEAL_NEGATIVE = "Healing cannot be negative, got {amount}."
+REFILL_NEGATIVE = "Refill amount cannot be negative, got {amount}."
 ANIMATION_WITHOUT_FRAMES = "An animation needs at least one frame."
 
 # --- Audio -------------------------------------------------------------------

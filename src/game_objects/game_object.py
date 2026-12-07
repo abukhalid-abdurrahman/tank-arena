@@ -1,7 +1,7 @@
 """Base class of every entity that exists in a scene."""
 
-from enum import Enum, auto
-from typing import TYPE_CHECKING, Dict, Type, TypeVar
+from enum import Enum, IntEnum, auto
+from typing import TYPE_CHECKING, ClassVar, Dict, Type, TypeVar
 
 import pygame
 
@@ -23,6 +23,13 @@ class GameObjectState(Enum):
     DESTROYED = auto()  # final; the owning collection removes it
 
 
+class RenderLayer(IntEnum):
+    """Drawing order between kinds of objects: lower layers are drawn first (underneath)."""
+
+    PICKUPS = 0  # bonuses lie on the ground, under the tanks that drive over them
+    DEFAULT = 1  # tanks, shells, effects: drawn in the order they were added
+
+
 class GameObject:
     """A container and lifecycle owner for components.
 
@@ -39,7 +46,12 @@ class GameObject:
 
     Components are stored by their exact class, one per class. That keeps
     lookups O(1) and unambiguous (``get_component(SpriteComponent)``).
+
+    ``render_layer`` is a class-level declaration: a subclass states where
+    it is drawn instead of every scene managing drawing order by hand.
     """
+
+    render_layer: ClassVar[RenderLayer] = RenderLayer.DEFAULT
 
     def __init__(
         self,

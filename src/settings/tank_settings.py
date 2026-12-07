@@ -114,11 +114,19 @@ class TankSettings:
             width=56.0,
             height=66.0,
             offset=OffsetSettings(x=0.0, y=2.0),
-            mask=(CollisionLayer.TANK, CollisionLayer.OBSTACLE, CollisionLayer.BOUNDARY, CollisionLayer.PROJECTILE),
+            mask=(
+                CollisionLayer.TANK,
+                CollisionLayer.OBSTACLE,
+                CollisionLayer.BOUNDARY,
+                CollisionLayer.PROJECTILE,
+                CollisionLayer.BONUS,
+            ),
         )
     )
     max_health: float = bounded(100.0, minimum=MIN_HEALTH)
     health_bar: HealthBarSettings = field(default_factory=HealthBarSettings)
+    # Radius of the ring drawn around the tank while a shield bonus protects it.
+    shield_indicator_radius: float = bounded(46.0, minimum=MIN_RATE)
     weapon: WeaponSettings = field(default_factory=WeaponSettings)
     movement: TankMovementSettings = field(default_factory=TankMovementSettings)
     track_marks: TrackMarkSettings = field(default_factory=TrackMarkSettings)

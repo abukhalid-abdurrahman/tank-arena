@@ -23,7 +23,9 @@ class GameObjectCollection:
         self._game_objects: List[GameObject] = []
 
     def add(self, game_object: GameObject) -> GameObject:
-        self._game_objects.append(game_object)
+        # Adding twice would update and draw the object twice per frame.
+        if game_object not in self._game_objects:
+            self._game_objects.append(game_object)
         return game_object
 
     def fixed_update(self, step: float) -> None:
@@ -39,8 +41,10 @@ class GameObjectCollection:
         self._remove_destroyed()
 
     def render(self, surface: pygame.Surface) -> None:
-        # Objects are drawn in the order they were added: later ones on top.
-        for game_object in self._game_objects:
+        # Lower render layers first; within a layer, in the order objects were
+        # added (sorted() is stable), so later ones are drawn on top. Sorting
+        # a few dozen objects per frame costs microseconds.
+        for game_object in sorted(self._game_objects, key=lambda game_object: game_object.render_layer):
             game_object.render(surface)
 
     def destroy_all(self) -> None:

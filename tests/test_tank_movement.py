@@ -8,6 +8,7 @@ from game_objects.game_object import GameObject
 from input_system.actions import InputAction
 from input_system.player_input import PlayerInput
 from settings import TankMovementSettings
+from status.status_effect import Stat
 
 STEP = 1 / 120
 SETTINGS = TankMovementSettings(
@@ -26,11 +27,11 @@ SETTINGS = TankMovementSettings(
 class Driver:
     """A movable object with a PlayerInput we can steer directly, like a test harness for a car."""
 
-    def __init__(self, rotation=0.0, settings=SETTINGS):
+    def __init__(self, rotation=0.0, settings=SETTINGS, stats=None):
         self.input = PlayerInput(player_id=1)
         self.object = GameObject(position=(0, 0), rotation=rotation)
         self.body = self.object.add_component(RigidBodyComponent(mass=1.0))
-        self.movement = self.object.add_component(TankMovementComponent(self.input, settings))
+        self.movement = self.object.add_component(TankMovementComponent(self.input, settings, stats))
 
     def hold(self, move=0.0, rotate=0.0):
         self.input.apply({InputAction.MOVE: move, InputAction.ROTATE: rotate})
@@ -222,3 +223,33 @@ def test_disabled_driver_does_not_start_turning():
     driver.hold(move=1, rotate=1).drive(0.5)
 
     assert (driver.speed, driver.turn_rate) == (0, 0)
+
+
+class SpeedStats:
+    def __init__(self, multiplier):
+        self.value = multiplier
+
+    def multiplier(self, stat):
+        return self.value if stat is Stat.MOVEMENT_SPEED else 1.0
+
+
+def test_speed_multiplier_raises_the_effective_top_speed_without_touching_the_settings():
+    driver = Driver(stats=SpeedStats(1.5))
+
+    driver.hold(move=1).drive(3.0)
+
+    assert driver.speed == pytest.approx(300)  # 200 px/s x 1.5
+    assert SETTINGS.max_forward_speed == 200
+
+
+def test_when_the_boost_ends_the_tank_coasts_back_to_its_normal_top_speed():
+    stats = SpeedStats(1.5)
+    driver = Driver(stats=stats)
+    driver.hold(move=1).drive(3.0)
+
+    stats.value = 1.0
+    driver.drive(1 / 6)
+    assert 200 < driver.speed < 300  # slowing down gradually, not snapping back
+
+    driver.drive(1.0)
+    assert driver.speed == pytest.approx(200)

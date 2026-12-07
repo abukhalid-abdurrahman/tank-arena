@@ -24,6 +24,7 @@ class CollisionLayer(Flag):
     OBSTACLE = auto()
     PROJECTILE = auto()
     BOUNDARY = auto()
+    BONUS = auto()
 
 
 def combine_layers(layers: Iterable[CollisionLayer]) -> CollisionLayer:
