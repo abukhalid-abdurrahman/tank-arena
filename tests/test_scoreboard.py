@@ -9,7 +9,7 @@ WIN_1, WIN_2, DRAW = RoundOutcome(1), RoundOutcome(2), RoundOutcome(None)
 
 
 def scoreboard_after(*outcomes):
-    scoreboard = Scoreboard((1, 2))
+    scoreboard = Scoreboard((1, 2), points_per_win=1)
     for outcome in outcomes:
         scoreboard.record(outcome)
     return scoreboard
@@ -66,4 +66,4 @@ def test_the_result_is_a_snapshot_that_later_rounds_do_not_change():
 
 def test_a_win_for_a_player_not_in_the_match_is_refused():
     with pytest.raises(LookupError, match="Player 7"):
-        Scoreboard((1, 2)).record(RoundOutcome(7))
+        Scoreboard((1, 2), points_per_win=1).record(RoundOutcome(7))

@@ -118,6 +118,7 @@ def _default_controller_bindings() -> Tuple[ControllerBindingSettings, ...]:
             action=InputAction.SHOOT,
             positive_buttons=(DualSenseButton.CROSS, DualSenseButton.R1),
         ),
+        ControllerBindingSettings(action=InputAction.PAUSE, positive_buttons=(DualSenseButton.OPTIONS,)),
     )
 
 
@@ -130,6 +131,7 @@ DEFAULT_INPUT_PLAYERS = (
             KeyBindingSettings(action=InputAction.MOVE, positive=("w",), negative=("s",)),
             KeyBindingSettings(action=InputAction.ROTATE, positive=("d",), negative=("a",)),
             KeyBindingSettings(action=InputAction.SHOOT, positive=("space",)),
+            KeyBindingSettings(action=InputAction.PAUSE, positive=("escape",)),
         ),
         controller=_default_controller_bindings(),
     ),
@@ -141,6 +143,7 @@ DEFAULT_INPUT_PLAYERS = (
             KeyBindingSettings(action=InputAction.MOVE, positive=("up",), negative=("down",)),
             KeyBindingSettings(action=InputAction.ROTATE, positive=("right",), negative=("left",)),
             KeyBindingSettings(action=InputAction.SHOOT, positive=("return",)),
+            KeyBindingSettings(action=InputAction.PAUSE, positive=("p",)),
         ),
         controller=_default_controller_bindings(),
     ),

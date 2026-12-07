@@ -72,6 +72,11 @@ class PlayerInput:
         if listener in self._listeners:
             self._listeners.remove(listener)
 
+    @property
+    def listener_count(self) -> int:
+        """How many listeners are subscribed; lets a test prove that nobody leaks a subscription."""
+        return len(self._listeners)
+
     # --- Fed by the InputSystem ----------------------------------------------
 
     def apply(self, values: Mapping[InputAction, float]) -> None:

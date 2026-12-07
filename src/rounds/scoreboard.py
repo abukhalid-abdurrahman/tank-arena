@@ -7,9 +7,6 @@ from typing import Dict, Iterable, Mapping, Optional
 import strings
 from rounds.round_referee import RoundOutcome
 
-# A round win is worth one point; a draw is worth nothing to anyone.
-POINTS_PER_ROUND_WIN = 1
-
 
 @dataclass(frozen=True)
 class MatchResult:
@@ -34,7 +31,8 @@ class Scoreboard:
     the scores by accident: nothing in a round has access to this object.
     """
 
-    def __init__(self, player_ids: Iterable[int]) -> None:
+    def __init__(self, player_ids: Iterable[int], points_per_win: int) -> None:
+        self._points_per_win = points_per_win
         self._points: Dict[int, int] = {player_id: 0 for player_id in player_ids}
 
     @property
@@ -43,12 +41,12 @@ class Scoreboard:
         return MappingProxyType(self._points)
 
     def record(self, outcome: RoundOutcome) -> None:
-        """Count a finished round: the winner gets a point, a draw changes nothing."""
+        """Count a finished round: the winner gets ``points_per_win``, a draw changes nothing."""
         if outcome.winner is None:
             return
         if outcome.winner not in self._points:
             raise LookupError(strings.ROUND_UNKNOWN_PLAYER.format(player_id=outcome.winner))
-        self._points[outcome.winner] += POINTS_PER_ROUND_WIN
+        self._points[outcome.winner] += self._points_per_win
 
     def result(self) -> MatchResult:
         """The player with the most points wins; a shared top score is a draw."""

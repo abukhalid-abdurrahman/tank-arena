@@ -8,6 +8,7 @@ import pygame
 import strings
 from resources.asset_catalog import FontId, ImageId
 from rounds.round_referee import RoundOutcome
+from rounds.scoreboard import MatchResult
 from ui.colors import BLACK, WHITE
 from ui.text_rendering import render_shadowed_text
 
@@ -45,7 +46,7 @@ def banner_scale(image_size: Tuple[int, int], screen_size: Tuple[int, int]) -> i
 
 
 class RoundResultBanner:
-    """Draws the round's outcome and a countdown to the next round over the battlefield.
+    """Draws a round's outcome and a countdown to the next round over the battlefield, or the match's result.
 
     Everything that can be prepared is prepared once: the scaled panel,
     the dimming layer and one text image per countdown second. The title
@@ -70,28 +71,37 @@ class RoundResultBanner:
             seconds: self._text(footer_font, strings.ROUND_NEXT_IN.format(seconds=seconds))
             for seconds in range(1, math.ceil(countdown_seconds) + 1)
         }
+        self._footer_font = footer_font
         self._title: Optional[pygame.Surface] = None
+        self._final_score: Optional[pygame.Surface] = None
 
     @property
     def panel_rect(self) -> pygame.Rect:
         return self._panel_rect
 
     def show(self, outcome: RoundOutcome) -> None:
-        text = strings.ROUND_DRAW if outcome.is_draw else strings.ROUND_PLAYER_WINS.format(player_id=outcome.winner)
-        self._title = self._text(self._title_font, text)
+        """A round's result, with the countdown to the next round below it."""
+        self._title = self._text(self._title_font, _winner_text(outcome.winner))
+        self._final_score = None
+
+    def show_final(self, result: MatchResult) -> None:
+        """The match's result: the winner (or a draw) and the final score, which stays."""
+        self._title = self._text(self._title_font, _winner_text(result.winner))
+        scores = strings.MATCH_SCORE_SEPARATOR.join(str(points) for points in result.scores.values())
+        self._final_score = self._text(self._footer_font, strings.MATCH_FINAL_SCORE.format(scores=scores))
 
     def render(self, surface: pygame.Surface, seconds_left: Optional[float]) -> None:
-        """Draw the result; the "next round in" line only when a next round is coming (``seconds_left``)."""
+        """Draw the result. Footer: the final score after the match, else "next round in" while ``seconds_left``."""
         if self._title is None:
             return
         surface.blit(self._dim, (0, 0))
         surface.blit(self._panel, self._panel_rect)
         surface.blit(self._title, self._title.get_rect(center=self._on_panel(TITLE_CENTER_IN_IMAGE)))
-        if seconds_left is None:
-            return
-        countdown = self._countdown.get(math.ceil(seconds_left))
-        if countdown is not None:
-            surface.blit(countdown, countdown.get_rect(center=self._on_panel(FOOTER_CENTER_IN_IMAGE)))
+        footer = self._final_score
+        if footer is None and seconds_left is not None:
+            footer = self._countdown.get(math.ceil(seconds_left))
+        if footer is not None:
+            surface.blit(footer, footer.get_rect(center=self._on_panel(FOOTER_CENTER_IN_IMAGE)))
 
     def _on_panel(self, point_in_image: Tuple[int, int]) -> Tuple[int, int]:
         x, y = point_in_image
@@ -100,3 +110,7 @@ class RoundResultBanner:
     def _text(self, font: pygame.font.Font, text: str) -> pygame.Surface:
         offset = SHADOW_OFFSET_PER_SCALE * self._scale
         return render_shadowed_text(font, text, WHITE, BLACK, (offset, offset))
+
+
+def _winner_text(winner: Optional[int]) -> str:
+    return strings.ROUND_DRAW if winner is None else strings.ROUND_PLAYER_WINS.format(player_id=winner)

@@ -81,7 +81,7 @@ def test_controller_inputs_map_to_action_values(raw_axes, held_buttons, action, 
 def test_empty_controller_slot_reads_as_neutral_input():
     values = controller_source(joystick=None).read()
 
-    assert values == {InputAction.MOVE: 0.0, InputAction.ROTATE: 0.0, InputAction.SHOOT: 0.0}
+    assert values == {action: 0.0 for action in InputAction}
 
 
 def test_keyboard_and_controller_produce_identical_axis_meaning():

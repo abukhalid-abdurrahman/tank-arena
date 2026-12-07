@@ -159,9 +159,16 @@ def test_the_battlefield_resets_the_world_without_knowing_match_rules_or_scenes(
     assert forbidden_imports(module, ("rounds", "scenes", "ui.round_result_banner")) == []
 
 
-def test_the_battle_scene_wires_systems_but_holds_no_gameplay():
+@pytest.mark.parametrize("module", ["scenes/battle_scene.py", "scenes/battle_states.py"])
+def test_the_battle_scene_and_its_states_orchestrate_but_hold_no_gameplay(module):
     forbidden = ("game_objects", "components", "physics", "bonuses", "effects", "arena.arena", "combat")
-    assert forbidden_imports(Path("scenes/battle_scene.py"), forbidden) == []
+    assert forbidden_imports(Path(module), forbidden) == []
+
+
+@pytest.mark.parametrize("module", modules_in("state_machines"), ids=str)
+def test_the_state_machinery_is_generic(module):
+    forbidden = ("scenes", "rounds", "battle", "game_objects", "components", "input_system", "audio", "ui")
+    assert forbidden_imports(module, forbidden) == []
 
 
 def test_health_knows_nothing_about_its_bar_or_rounds():

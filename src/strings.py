@@ -81,10 +81,19 @@ AUDIO_UNKNOWN_MUTE_KEY = "Unknown mute key name {key_name!r}"
 ROUND_PLAYER_WINS = "PLAYER {player_id} WINS"
 ROUND_DRAW = "DRAW"
 ROUND_NEXT_IN = "NEXT ROUND IN {seconds}"
+MATCH_FINAL_SCORE = "FINAL SCORE {scores}"
+MATCH_SCORE_SEPARATOR = " : "
+BATTLE_PAUSED = "PAUSED"
+LOG_MATCH_FINISHED = "Match finished: {result} (scores {scores})"
+LOG_MATCH_WINNER = "player {player_id} wins"
+LOG_MATCH_DRAW = "draw"
+STATE_NOT_REGISTERED = "{machine} has no state {state}."
 ROUND_UNKNOWN_PLAYER = "Player {player_id} is not taking part in this round."
 PHASE_TRANSITION_INVALID = "{machine} cannot go from {current} to {requested}."
-SETTINGS_START_DELAY_TOO_SHORT = (
-    "'battle.match.start_delay' ({start_delay}) must be at least 'battle.rounds.countdown_duration' ({countdown})."
+COUNTDOWN_NEGATIVE = "A countdown cannot last a negative time, got {duration}."
+SETTINGS_START_COUNTDOWN_TOO_SHORT = (
+    "'battle.match.start_countdown' ({start_countdown}) must be at least "
+    "'battle.rounds.countdown_duration' ({countdown})."
 )
 
 # --- Levels and arena --------------------------------------------------------

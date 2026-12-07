@@ -40,16 +40,20 @@ Implemented so far:
   explosion, smoke, and firing and impact sounds. A health bar above each
   tank shows its remaining health. A tank with no health left explodes and
   leaves the battle.
-- Match of five rounds, fully automatic: a start delay, then per round a
-  countdown (tanks locked at their spawn points), the fight, and the result.
+- Match of five rounds, fully automatic: per round a countdown shown on
+  screen (5 s before the first round, 3 s before the others; tanks locked at
+  their spawn points), the fight, and the result.
   The last tank standing wins the round and a point (both destroyed in the
   same frame is a draw, no points). Controls lock, the explosion plays out,
   the result (`PLAYER 1 WINS`, `PLAYER 2 WINS` or `DRAW`) is shown with a
   countdown and a victory or draw jingle, and the next round resets tanks,
   shells, bonuses, crates and track marks while the walls stay. After the
-  fifth round the match is over (most points wins, equal points is a draw)
-  and nothing restarts. Scores and the result are available through
-  `MatchManager`; there is no score or victory screen yet.
+  fifth round the match is over (most points wins, equal points is a draw):
+  the final result and score stay on screen, are logged, and nothing
+  restarts. There is no menu, rematch or results screen yet.
+- Pause: `Escape` (Player 1), `P` (Player 2) or OPTIONS on a controller
+  freezes the countdown, the fight or the round result, and the same key
+  resumes exactly where it stopped. The match end cannot be paused.
 - Bonuses: health, speed, shield and weapon (ammunition) pickups appear at
   random free spots during a round, are collected by driving over them and
   expire if nobody takes them. Speed and shield are timed effects; a shield
@@ -79,21 +83,22 @@ tanks-arena/
 │   ├── window.py           # window creation
 │   ├── settings/           # settings schema + validating loader
 │   ├── resources/          # asset catalog, cache, resource manager, preloader, icon loader
-│   ├── scenes/             # Scene base class, SceneId, SceneManager, one file per scene
+│   ├── scenes/             # Scene base class, SceneId, SceneManager, one file per scene, battle flow states
 │   ├── math_utils.py       # move_towards, sign
 │   ├── game_objects/       # GameObject, GameObjectCollection, draw order, Tank, Projectile and their factories
 │   ├── components/         # transform, sprite, audio, physics, movement, combat and effect components
 │   ├── physics/            # shapes (box, pixel mask), SAT + mask detection, narrow phase, response, layers, bounds, PhysicsSystem
 │   ├── audio/              # AudioMixer (sound effects, loops, music, volumes, mute), mute hotkey
 │   ├── combat/             # cooldown, muzzle pose, launch contract, impact event, damage eligibility
-│   ├── rounds/             # PhaseMachine, RoundReferee, RoundLifecycle, Scoreboard, MatchManager
+│   ├── state_machines/     # generic Countdown, PhaseMachine and GameStateMachine (no game knowledge)
+│   ├── rounds/             # RoundReferee, RoundLifecycle, Scoreboard, MatchManager
 │   ├── battle/             # Battlefield: the live world of a match and its reset between rounds
 │   ├── arena/              # LevelDefinition, wall autotiling and merging, obstacles, ground, Arena
 │   ├── bonuses/            # BonusType, Bonus entity, BonusEffects (rules), BonusFactory, BonusSpawner
 │   ├── status/             # Stat, StatusEffect: timed stat multipliers (speed boost, shield)
 │   ├── effects/            # animation clips/player, effect factory, combat effects, particles, ground decals
 │   ├── input_system/       # actions, axis math, devices, sources, PlayerInput, InputSystem
-│   └── ui/                 # colors, image scaling, text rendering, dots animation, round result banner
+│   └── ui/                 # colors, image scaling, text rendering, dots animation, round result banner, center text
 ├── tests/                  # pytest suite
 └── tools/game_audio_generator/   # standalone tool that synthesized the game's sounds
 ```
@@ -222,13 +227,14 @@ effects to spawn, drawn in order (`EffectId` names), and which `sound` to play.
 | Setting | Default | Meaning |
 |---------|---------|---------|
 | `total_rounds` | 5 | rounds per match (≥ 1); all of them are always played |
-| `start_delay` | 5.0 | seconds from the arena being ready until the first round's countdown; must be ≥ `rounds.countdown_duration` |
+| `start_countdown` | 5.0 | the match-start countdown: seconds before the first round's fight (replaces `rounds.countdown_duration` for round 1); must be ≥ `rounds.countdown_duration` |
+| `points_per_round_win` | 1 | points a round win is worth (≥ 1); a draw is worth nothing |
 
 ### Rounds (`battle.rounds` section)
 
 | Setting | Default | Meaning |
 |---------|---------|---------|
-| `countdown_duration` | 3.0 | seconds tanks wait at their spawn points, controls locked, before each round's fight |
+| `countdown_duration` | 3.0 | the round countdown: seconds tanks wait at their spawn points, controls locked, before the fight of rounds 2 and later |
 | `ending_duration` | 1.5 | seconds from the deciding hit until the result appears (explosion plays out, survivor rolls to a stop) |
 | `result_duration` | 3.0 | the round transition delay: seconds the result is shown before the next round is prepared |
 | `victory_sound` / `draw_sound` | `VICTORY` / `DEFEAT` | `SoundId` played when the result appears |
@@ -332,6 +338,7 @@ Default bindings:
 | `MOVE` (axis, +1 forward) | `w` / `s` | `up` / `down` | left stick Y, D-pad up/down |
 | `ROTATE` (axis, +1 clockwise) | `d` / `a` | `right` / `left` | left stick X, D-pad right/left |
 | `SHOOT` (button) | `space` | `return` | Cross, R1 |
+| `PAUSE` (button) | `escape` | `p` | OPTIONS |
 
 Key names are pygame key names (`"space"`, `"right ctrl"`, `"return"`).
 Controller names come from `src/input_system/dualsense_layout.py`. Two
@@ -665,6 +672,11 @@ gameplay listeners   EngineSoundComponent (motion), WeaponSoundComponent (Shot),
 - **Volumes**: every effect is played at `relative volume × effects_volume`.
   Changing a volume or muting updates running loops and the music
   immediately. Mute is a flag, so unmuting restores the previous levels.
+- **Pause policy**: `pause_effects()` freezes every sound-effect channel
+  (engines, shots, explosions, jingles) and `resume_effects()` continues
+  them from where they stopped. Music keeps playing: a pause is a break,
+  not silence. A loop its owner had paused (a parked tank's engine) stays
+  paused after resuming.
 - **Without an audio device** the mixer is disabled and every call is a
   no-op; the game runs silently.
 - Not implemented because the features do not exist yet: bonus pickup and
@@ -691,25 +703,86 @@ gameplay listeners   EngineSoundComponent (motion), WeaponSoundComponent (Shot),
   smoothed "effort" (speed or turning rate). Pygame can't change pitch at
   runtime, so effort is expressed through volume.
 
+## Game state management
+
+State is split into domains. Each has one owner, and a higher level never
+reaches into a lower one's details.
+
+| Domain | Owner | States | Changes on |
+|--------|-------|--------|------------|
+| Application | `SceneManager` | Loading → Battle (Main Menu exists, not wired) | a scene returning a `SceneId` |
+| Game flow | `GameStateMachine` in `BattleScene` | Countdown, Battle, Round End, Match End, Paused | the match's phases, the Pause action |
+| Match | `MatchManager` | INITIALIZING, PREPARING, IN_PROGRESS, FINISHED | time, the last round finishing |
+| Round | `RoundLifecycle` | PREPARING, COUNTDOWN, PLAYING, ENDING, FINISHED | time, the referee's verdict |
+| Object | components (`HealthComponent`, `TankControls`, …) | alive/destroyed, health, locked controls, status effects | gameplay events |
+
+Reusable machinery lives in `src/state_machines/` and knows nothing about
+tanks or rounds (an architecture test checks it):
+
+- `Countdown`: delta-time driven; `update(dt)` returns `True` exactly once,
+  on the frame it reaches zero; `cancel()` stops it for good. Pausing simply
+  stops calling `update`.
+- `PhaseMachine`: an enum, a transition table and an optional `Countdown`
+  per phase. Used by the match and the round, whose phases only wait.
+- `GameStateMachine`: one active `GameState` object with `enter(previous)`,
+  `exit`, `handle_command`, `update` and `render`. Used for the game flow,
+  whose states each behave differently.
+
+### Game flow states (`src/scenes/battle_states.py`)
+
+```
+            ┌──────────── Pause ────────────┐ (resume returns to the state it froze)
+            ▼                               │
+COUNTDOWN ──(countdown over)──▶ BATTLE ──(round decided)──▶ ROUND_END ──(last round)──▶ MATCH_END
+    ▲                                                          │
+    └──────────────────────(next round prepared)───────────────┘
+```
+
+| State | World update | Shows | Pause |
+|-------|--------------|-------|-------|
+| `COUNTDOWN` | animations only (no physics, tanks locked) | the arena and the seconds left | yes |
+| `BATTLE` | full simulation | the arena | yes |
+| `ROUND_END` | full simulation (explosion plays out, tanks locked) | the round result banner | yes |
+| `MATCH_END` | full simulation (effects finish) | the final result and score; logged once | no |
+| `PAUSED` | nothing: no physics, timers, bonuses or countdowns | the frozen frame and `PAUSED` | resumes |
+
+- **Valid transitions are a table** (`BATTLE_STATE_TRANSITIONS`). Anything
+  else raises `PhaseTransitionError` before the old state is exited.
+  `MATCH_END → COUNTDOWN` exists only for a future rematch.
+- **The flow follows the match, it does not duplicate it.** Every flow state
+  except Paused is derived from the match and round phases
+  (`flow_state_for`), so the two can never disagree. Only Pause is a flow
+  state of its own; it remembers which state it froze.
+- **Transitions happen at safe points.** A command (the Pause action) is
+  queued and applied at the start of the next update; a state's own switch
+  is applied right after its update. Only the first request of a frame
+  counts, so both players pressing Pause together pauses once. No state is
+  switched in the middle of another state's update or render.
+- **Lifecycle**: `exit` runs before the next state's `enter`, each exactly
+  once. Pause pauses sound effects on `enter` and resumes them on `exit`;
+  leaving the scene shuts the machine down, so a paused game never leaves
+  sounds frozen. The scene unsubscribes its input listener on exit.
+
 ## Match and rounds
 
 ```
-Match:  INITIALIZING ─start()─▶ PREPARING ─(start_delay)─▶ IN_PROGRESS ─(last round finished)─▶ FINISHED
-                                                              │  ▲                              │
-                                       round FINISHED ─(result_duration)─▶ next round      rematch() (not wired)
-Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(countdown_duration)─▶ PLAYING
+Match:  INITIALIZING ─start()─▶ PREPARING ─(next update: round 1)─▶ IN_PROGRESS ─(last round finished)─▶ FINISHED
+                                                                        │  ▲                              │
+                                                 round FINISHED ─(result_duration)─▶ next round      rematch() (not wired)
+Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(start_countdown for round 1, else countdown_duration)─▶ PLAYING
         PLAYING ─(referee: one or no player left, judged once per frame)─▶ ENDING ─(ending_duration)─▶ FINISHED
 ```
 
 | Class | Responsibility | Knows nothing about |
 |-------|----------------|---------------------|
-| `PhaseMachine` | current phase, the transition table, timed phases, a clock that restarts on every change | what the phases mean |
+| `PhaseMachine` | current phase, the transition table, timed phases (a `Countdown` per phase) | what the phases mean |
 | `RoundReferee` | who is still in the round; declares the outcome once | tanks, time |
 | `RoundLifecycle` | one round's phases; tells the stage when to reset, start and stop combat | tanks, scores |
-| `Scoreboard` | points per player, read-only view, final result | rounds, time |
-| `MatchManager` | round count, transition delay, scoring, final result, rematch | tanks, physics, drawing |
-| `Battlefield` (`RoundStage`) | *how* to reset the world and switch combat on and off | rounds, scores |
-| `BattleScene` | builds the three above, forwards eliminations, frame order, result banner | match rules |
+| `Scoreboard` | points per player (`points_per_round_win` per win), read-only view, final result | rounds, time |
+| `MatchManager` | round count, which countdown a round gets, transition delay, scoring, final result, rematch | tanks, physics, drawing |
+| `Battlefield` (`RoundStage`) | *how* to reset the world, switch combat on and off, and advance it (`simulate` / `animate`) | rounds, scores |
+| Flow states | which world update runs this frame, what is drawn on top, pause | match rules |
+| `BattleScene` | builds all of the above, forwards eliminations and the Pause action | match rules, flow rules |
 
 - **Explicit states, one source of truth.** Each phase is an enum member
   and every legal move is listed in a transition table: `PhaseMachine.enter`
@@ -719,8 +792,9 @@ Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(cou
   `MatchManager.is_combat_active`: the match is IN_PROGRESS and its round is
   PLAYING. Entering PLAYING calls `start_combat`, entering ENDING calls
   `stop_combat`; nothing else switches gameplay on or off.
-- **Non-blocking time.** All delays are phase timeouts advanced by the
-  frame's delta time; there is no `sleep`. The clock restarts on each phase
+- **Non-blocking time.** All delays are phase countdowns advanced by the
+  frame's delta time; there is no `sleep`. A phase left early cancels its
+  countdown. The clock restarts on each phase
   change, and at most one phase changes per update, so a long frame cannot
   skip a phase or carry time over into the next one. Tests drive it with
   exact frame times.
@@ -743,11 +817,12 @@ Round:  PREPARING ─(first update: stage.prepare_round)─▶ COUNTDOWN ─(cou
   rocks are never rebuilt. Explosions and smoke are left to finish by
   themselves.
 - **Presentation listens.** `MatchManager` reports each finished round
-  through `on_round_finished`; the scene shows `RoundResultBanner` and plays
-  the victory or draw sound. The banner's "next round in" line uses
+  through `on_round_finished`; the banner and the victory or draw sound
+  follow. At the match end `RoundResultBanner.show_final` adds the final
+  score. The banner's "next round in" line uses
   `MatchManager.time_until_next_round` and is left out after the last round.
 - **Rematch**: `MatchManager.rematch()` (only from FINISHED) resets scores
-  and rounds and starts again with the start delay. Nothing calls it yet.
+  and rounds and starts again with the match-start countdown. Nothing calls it yet.
 
 ## Bonuses
 
@@ -931,6 +1006,18 @@ Arena (one per match, built by the Battlefield)
   hand-written timers would drift apart; a full state-pattern class per
   phase would be heavy for phases that only wait. A table of transitions and
   timeouts is short and easy to read.
+- **Two kinds of state machine, on purpose.** Match and round phases only
+  wait and notify, so a table plus a countdown (`PhaseMachine`) is enough.
+  Game flow states each update and draw differently, so they are State
+  pattern objects (`GameStateMachine`). State objects for the phases would
+  add a class per waiting phase; a table for the flow would put
+  `if state is ...` branches back into the scene.
+- **The flow is derived from the match; Pause is its only own state.** A
+  second, independent set of flow transitions could drift from the match
+  phases; reading them through `flow_state_for` cannot.
+- **Pause by not updating.** Nothing gets an `is_paused` flag: the Paused
+  state simply does not advance the world or the match, so every timer,
+  countdown, projectile and bonus freezes without knowing pause exists.
 - **`RoundStage` is a Protocol.** The round and match depend on three
   methods (`prepare_round`, `start_combat`, `stop_combat`), not on the
   Battlefield class, so their tests use a recording fake and the rounds

@@ -3,9 +3,9 @@
 from enum import Enum, auto
 from typing import Callable, Dict, FrozenSet, Iterable, Mapping, Optional, Protocol
 
-from rounds.phase_machine import PhaseMachine, Timeout
 from rounds.round_referee import RoundOutcome, RoundReferee
 from settings import RoundSettings
+from state_machines.phase_machine import PhaseMachine, Timeout
 
 ROUND_MACHINE_NAME = "Round"
 
@@ -74,8 +74,14 @@ class RoundLifecycle:
     """
 
     def __init__(
-        self, number: int, player_ids: Iterable[int], settings: RoundSettings, stage: RoundStage
+        self,
+        number: int,
+        player_ids: Iterable[int],
+        settings: RoundSettings,
+        stage: RoundStage,
+        countdown_duration: Optional[float] = None,
     ) -> None:
+        """``countdown_duration`` overrides ``settings.countdown_duration`` (the match's first round counts down longer)."""
         self._number = number
         self._referee = RoundReferee(player_ids)
         self._stage = stage
@@ -84,7 +90,10 @@ class RoundLifecycle:
             RoundPhase.PREPARING,
             ROUND_TRANSITIONS,
             timeouts={
-                RoundPhase.COUNTDOWN: Timeout(RoundPhase.PLAYING, settings.countdown_duration),
+                RoundPhase.COUNTDOWN: Timeout(
+                    RoundPhase.PLAYING,
+                    settings.countdown_duration if countdown_duration is None else countdown_duration,
+                ),
                 RoundPhase.ENDING: Timeout(RoundPhase.FINISHED, settings.ending_duration),
             },
         )

@@ -50,7 +50,7 @@ class Battlefield:
     each subsystem to do its own part. No rule about rounds or scores
     lives here, and no rule about how a tank or a bonus works either.
 
-    Frame (``update``; input was already read by the InputSystem):
+    Frame (``simulate``; input was already read by the InputSystem):
 
     1. **Fixed steps** (0..N per frame, from the FixedTimestep
        accumulator): objects' ``fixed_update`` (movement, weapons,
@@ -58,6 +58,11 @@ class Battlefield:
        collision events -> hits, damage, destruction).
     2. **Frame update** with the real frame time: effects, animations,
        audio, and the bonus schedule while combat is on.
+
+    Which of these run is decided by the battle's current game state (see
+    ``scenes.battle_states``), not by flags in here: ``simulate`` runs
+    everything, ``animate`` only the frame update, and a paused game calls
+    neither.
 
     The arena (walls, rocks) is built once and kept for the whole match.
     Between rounds, ``prepare_round`` gives a clean slate:
@@ -166,14 +171,25 @@ class Battlefield:
 
     # --- The frame ------------------------------------------------------------------
 
-    def update(self, delta_time: float) -> None:
+    def simulate(self, delta_time: float) -> None:
+        """Run the whole world: movement, weapons, physics and collisions, then ``animate``, then bonuses."""
         step = self._fixed_timestep.step
         for _ in range(self._fixed_timestep.advance(delta_time)):
             self._game_objects.fixed_update(step)
             self._physics.step(step)
-        self._game_objects.update(delta_time)
+        self.animate(delta_time)
         if self._bonus_spawner is not None:
             self._bonus_spawner.update(delta_time)
+
+    def animate(self, delta_time: float) -> None:
+        """Only the frame update (animations, effects, sounds): nothing moves, fires or collides.
+
+        Movement, shooting, projectile flight and collisions all live in
+        ``fixed_update`` and the physics step, which this skips. A
+        countdown uses it, so leftover smoke keeps drifting while the
+        tanks stand still by construction, not because of a flag.
+        """
+        self._game_objects.update(delta_time)
 
     def render(self, surface: pygame.Surface) -> None:
         surface.fill(BLACK)  # around the arena, if the window is larger than the level
@@ -192,6 +208,10 @@ class Battlefield:
         for game_object in (*self.tanks, *self._live(Projectile)):
             game_object.destroy()
         self._remove_bonuses()
+        # The countdown runs no physics steps, which is where physics forgets
+        # destroyed objects, so do it now: no stale tank, shell or crate is
+        # left in the simulation while the new round counts down.
+        self._physics.remove_destroyed()
         self._arena.restore_obstacles(self.spawn)
         self._ground.clear()
         for player in self._settings.players:

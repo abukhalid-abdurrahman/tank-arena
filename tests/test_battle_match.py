@@ -8,6 +8,7 @@ from battle_fixtures import SCREEN_SIZE, Battle, quick_battle_settings
 from resources.asset_catalog import SoundId
 from rounds.match_manager import MatchPhase
 from rounds.round_lifecycle import RoundPhase
+from scenes.battle_states import BattleStateId
 from settings import MatchSettings, TankSettings
 
 ONE_HIT = dataclasses.replace(TankSettings(), max_health=TankSettings().weapon.projectile.damage)
@@ -21,15 +22,15 @@ def play_round(battle, *shooters):
     battle.run_until(lambda: battle.round.phase is RoundPhase.FINISHED)
 
 
-def test_the_scene_waits_the_start_delay_with_tanks_in_place_and_locked():
-    settings = quick_battle_settings(match=MatchSettings(start_delay=1.0))
+def test_the_match_countdown_keeps_tanks_in_place_and_locked():
+    settings = quick_battle_settings(match=MatchSettings(start_countdown=1.0))
     battle = Battle(settings, fight=False)
     starts = [tank.transform.position.copy() for tank in battle.battlefield.tanks]
     battle.press(1, MOVE=1.0, SHOOT=1.0)
 
     battle.run(0.9)
 
-    assert battle.match.phase is MatchPhase.PREPARING
+    assert battle.state is BattleStateId.COUNTDOWN and battle.round.phase is RoundPhase.COUNTDOWN
     assert [tank.transform.position for tank in battle.battlefield.tanks] == starts
     assert battle.projectiles() == [] and battle.sounds_played(SoundId.TANK_SHOOTING) == 0
 
@@ -57,7 +58,7 @@ def test_a_match_with_equal_points_is_a_draw():
 
 
 def test_after_the_match_nothing_restarts_and_nobody_can_fight():
-    battle = Battle(quick_battle_settings(tank=ONE_HIT, match=MatchSettings(total_rounds=1, start_delay=0.0)), fight=False)
+    battle = Battle(quick_battle_settings(tank=ONE_HIT, match=MatchSettings(total_rounds=1, start_countdown=0.0)), fight=False)
     play_round(battle, 1)
     (survivor,) = battle.battlefield.tanks
     battle.press(1, MOVE=1.0, ROTATE=1.0, SHOOT=1.0)
@@ -73,7 +74,7 @@ def test_after_the_match_nothing_restarts_and_nobody_can_fight():
 
 
 def test_the_last_rounds_result_is_shown_without_a_next_round_countdown():
-    battle = Battle(quick_battle_settings(tank=ONE_HIT, match=MatchSettings(total_rounds=1, start_delay=0.0)), fight=False)
+    battle = Battle(quick_battle_settings(tank=ONE_HIT, match=MatchSettings(total_rounds=1, start_countdown=0.0)), fight=False)
     play_round(battle, 2)
     screen = pygame.Surface(SCREEN_SIZE)
 

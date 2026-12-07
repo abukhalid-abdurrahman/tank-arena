@@ -14,9 +14,9 @@ from settings import BattleSettings, MatchSettings, RoundSettings
 SCREEN_SIZE = (1280, 720)
 FRAME = 1 / 60
 
-# No waiting before the first round and no countdown, so a test reaches the
-# fight in three frames. Short endings and results keep multi-round tests fast.
-INSTANT_START = MatchSettings(start_delay=0.0)
+# No countdowns at all, so a test reaches the fight within a few frames.
+# Short endings and results keep multi-round tests fast.
+INSTANT_START = MatchSettings(start_countdown=0.0)
 QUICK_ROUNDS = RoundSettings(countdown_duration=0.0, ending_duration=0.5, result_duration=1.0)
 
 
@@ -80,6 +80,15 @@ class Battle:
     def press(self, player_id, **axes):
         """Hold actions, e.g. ``press(1, MOVE=1.0)``; they stay held until changed."""
         self.input.player(player_id).apply({InputAction[name]: value for name, value in axes.items()})
+
+    @property
+    def state(self):
+        return self.scene.state
+
+    def toggle_pause(self, player_id=1):
+        """Tap the player's PAUSE action; the switch happens at the start of the next update."""
+        self.press(player_id, PAUSE=1.0)
+        self.press(player_id, PAUSE=0.0)
 
     def fire(self, *player_ids):
         """Tap Shoot for one frame: at most one shell per player."""

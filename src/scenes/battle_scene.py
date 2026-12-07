@@ -1,11 +1,12 @@
 """Battle scene (Scene ID 1).
 
-Current state: a full match is played automatically. After a short
-start delay, each round resets the arena (tanks at their spawn points,
-crates restored), counts down, and lets both players drive and shoot
-until one tank (or both, in the same frame) is destroyed. The result is
-shown, the winner scores a point, and the next round follows. After the
-configured number of rounds the match is over and stays over.
+Current state: a full match is played automatically. Each round resets
+the arena (tanks at their spawn points, crates restored) and counts down
+(longer before the first round), then both players drive and shoot until
+one tank (or both, in the same frame) is destroyed. The result is shown,
+the winner scores, and the next round follows. After the configured
+number of rounds the final result is shown and nothing restarts. Either
+player can pause and resume at any time before the match is over.
 """
 
 import random
@@ -17,41 +18,55 @@ import strings
 from arena.level_definition import LevelDefinition
 from audio.audio_mixer import AudioMixer
 from battle.battlefield import Battlefield
+from input_system.actions import InputAction, InputEvent, InputEventType
 from input_system.input_system import InputSystem
 from resources.asset_catalog import MusicId
 from resources.resource_manager import ResourceManager
 from rounds.match_manager import MatchManager
-from rounds.round_lifecycle import RoundPhase
 from rounds.round_referee import RoundOutcome
+from scenes.battle_states import (
+    BATTLE_FLOW_NAME,
+    BATTLE_STATE_TRANSITIONS,
+    BattleCommand,
+    BattleContext,
+    BattlePlayState,
+    BattleStateId,
+    CountdownState,
+    MatchEndState,
+    PausedState,
+    RoundEndState,
+    flow_state_for,
+)
 from scenes.scene import Scene
 from scenes.scene_id import SceneId
 from settings import BattleSettings
+from state_machines.game_state_machine import GameStateMachine
+from ui.center_text import CenterText
 from ui.round_result_banner import RoundResultBanner
 
 
 class BattleScene(Scene):
-    """Wires the match to the world it is played in, then updates and draws both.
+    """Wires the match, the world and the game flow together; holds no rules of its own.
 
-    Three collaborators, each with one job:
+    State management is hierarchical. The ``SceneManager`` owns the
+    application flow (Loading -> Battle, later Main Menu), and this scene
+    is one of its states. Inside it, a ``GameStateMachine`` owns the
+    battle's flow (Countdown, Battle, Round End, Match End, Pause; see
+    ``scenes.battle_states``). That is why there is no second scene
+    manager and no ``if paused`` anywhere in gameplay code: the active
+    flow state decides which systems run this frame.
+
+    Collaborators, each with one job:
 
     * ``Battlefield``: the world (arena, tanks, shells, bonuses, physics,
       effects) and how to reset it between rounds,
     * ``MatchManager``: the rules (rounds, countdowns, scores, result). It
       drives the Battlefield through the small ``RoundStage`` interface,
-    * ``RoundResultBanner``: presentation of a finished round.
+    * the flow states: orchestration, drawing on top, accepting pause,
+    * ``RoundResultBanner`` and ``CenterText``: minimal presentation.
 
-    The scene owns none of the rules. It builds the three, forwards a
-    destroyed tank from the world to the match, and keeps the frame order:
-
-    1. ``Battlefield.update``: fixed physics steps, then the frame update.
-       Every hit and destruction of this frame has happened afterwards.
-    2. ``MatchManager.update``: the round is judged once, after all of the
-       frame's physics, so two tanks destroyed in the same frame are a draw.
-    3. ``render``: the world, then the result banner while a round's result
-       is shown.
-
-    One scene instance is one match. Between rounds only round-specific
-    things are reset (see ``Battlefield``); walls and rocks are built once.
+    The scene builds them, forwards a destroyed tank from the world to the
+    match, turns the players' PAUSE action into a command, and cleans up.
     """
 
     music = MusicId.BACKGROUND
@@ -76,6 +91,7 @@ class BattleScene(Scene):
         # Built in on_enter, which is where a scene fetches its assets.
         self._battlefield: Optional[Battlefield] = None
         self._match: Optional[MatchManager] = None
+        self._flow: Optional[GameStateMachine[BattleStateId]] = None
         self._result_banner: Optional[RoundResultBanner] = None
 
     @property
@@ -89,6 +105,17 @@ class BattleScene(Scene):
         if self._match is None:
             raise RuntimeError(strings.SCENE_NOT_ENTERED.format(part="match"))
         return self._match
+
+    @property
+    def flow(self) -> GameStateMachine[BattleStateId]:
+        if self._flow is None:
+            raise RuntimeError(strings.SCENE_NOT_ENTERED.format(part="game flow"))
+        return self._flow
+
+    @property
+    def state(self) -> BattleStateId:
+        """The battle's current game state (Countdown, Battle, Round End, Match End or Paused)."""
+        return self.flow.current_id
 
     def on_enter(self) -> None:
         settings = self._settings
@@ -111,21 +138,45 @@ class BattleScene(Scene):
         )
         # The arena is ready (built and its spawn points checked): the match may begin.
         self._match.start()
+        context = BattleContext(
+            self._battlefield, self._match, self._audio, self._result_banner, CenterText(self._resources, self._screen_size)
+        )
+        self._flow = GameStateMachine(
+            BATTLE_FLOW_NAME,
+            (
+                CountdownState(context),
+                BattlePlayState(context),
+                RoundEndState(context),
+                MatchEndState(context),
+                PausedState(context),
+            ),
+            BATTLE_STATE_TRANSITIONS,
+            initial=flow_state_for(self._match),
+        )
+        for player in settings.players:
+            self._input_system.player(player.player_id).subscribe(self._on_player_input)
 
     def on_exit(self) -> None:
+        # Unsubscribe first, so no input can reach a scene that is being torn down.
+        for player in self._settings.players:
+            self._input_system.player(player.player_id).unsubscribe(self._on_player_input)
+        if self._flow is not None:
+            self._flow.shutdown()  # e.g. leaving while paused resumes the sound effects
         if self._battlefield is not None:
             self._battlefield.destroy_all()
 
     def update(self, delta_time: float) -> Optional[SceneId]:
-        self.battlefield.update(delta_time)
-        self.match.update(delta_time)
+        self.flow.update(delta_time)
         return None
 
     def render(self, surface: pygame.Surface) -> None:
-        self.battlefield.render(surface)
-        current_round = self.match.current_round
-        if current_round is not None and current_round.phase is RoundPhase.FINISHED and self._result_banner is not None:
-            self._result_banner.render(surface, self.match.time_until_next_round)
+        self.flow.render(surface)
+
+    def _on_player_input(self, event: InputEvent) -> None:
+        # Arrives during InputSystem.update, before this frame's scene update;
+        # the flow applies the resulting switch at the start of that update.
+        if event.action is InputAction.PAUSE and event.event_type is InputEventType.PRESSED:
+            self.flow.handle_command(BattleCommand.TOGGLE_PAUSE)
 
     def _on_player_eliminated(self, player_id: int) -> None:
         if self._match is not None:

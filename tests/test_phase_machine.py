@@ -4,7 +4,7 @@ from enum import Enum, auto
 
 import pytest
 
-from rounds.phase_machine import PhaseMachine, PhaseTransitionError, Timeout
+from state_machines.phase_machine import PhaseMachine, PhaseTransitionError, Timeout
 
 
 class Light(Enum):

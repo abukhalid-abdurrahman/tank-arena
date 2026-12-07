@@ -102,10 +102,10 @@ class BattleSettings:
         if len(player_ids) != len(set(player_ids)):
             raise ValueError(strings.SETTINGS_DUPLICATE_PLAYER_IDS.format(player_ids=player_ids))
         # Equal is allowed so tests (or an impatient designer) can set both to zero.
-        if self.match.start_delay < self.rounds.countdown_duration:
+        if self.match.start_countdown < self.rounds.countdown_duration:
             raise ValueError(
-                strings.SETTINGS_START_DELAY_TOO_SHORT.format(
-                    start_delay=self.match.start_delay, countdown=self.rounds.countdown_duration
+                strings.SETTINGS_START_COUNTDOWN_TOO_SHORT.format(
+                    start_countdown=self.match.start_countdown, countdown=self.rounds.countdown_duration
                 )
             )
 

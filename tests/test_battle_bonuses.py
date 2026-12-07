@@ -139,12 +139,12 @@ def test_no_bonus_appears_before_the_fight_starts():
     waiting = battle_fixtures.Battle(
         dataclasses.replace(
             settings,
-            match=dataclasses.replace(settings.match, start_delay=2.0),
+            match=dataclasses.replace(settings.match, start_countdown=2.0),
             rounds=dataclasses.replace(settings.rounds, countdown_duration=2.0),
         ),
         fight=False,
     )
 
-    waiting.run(3.5)  # the whole start delay and most of the countdown
+    waiting.run(1.9)  # most of the first round's countdown
 
     assert waiting.battlefield.bonus_spawner is None and waiting.live(Bonus) == []

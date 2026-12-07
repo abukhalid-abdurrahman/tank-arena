@@ -281,7 +281,8 @@
     },
     "match": {
       "total_rounds": 5,
-      "start_delay": 5.0
+      "start_countdown": 5.0,
+      "points_per_round_win": 1
     },
     "rounds": {
       "countdown_duration": 3.0,
@@ -382,6 +383,12 @@
             "positive": [
               "space"
             ]
+          },
+          {
+            "action": "PAUSE",
+            "positive": [
+              "escape"
+            ]
           }
         ],
         "controller": [
@@ -414,6 +421,12 @@
             "positive_buttons": [
               "CROSS",
               "R1"
+            ]
+          },
+          {
+            "action": "PAUSE",
+            "positive_buttons": [
+              "OPTIONS"
             ]
           }
         ]
@@ -446,6 +459,12 @@
             "positive": [
               "return"
             ]
+          },
+          {
+            "action": "PAUSE",
+            "positive": [
+              "p"
+            ]
           }
         ],
         "controller": [
@@ -478,6 +497,12 @@
             "positive_buttons": [
               "CROSS",
               "R1"
+            ]
+          },
+          {
+            "action": "PAUSE",
+            "positive_buttons": [
+              "OPTIONS"
             ]
           }
         ]

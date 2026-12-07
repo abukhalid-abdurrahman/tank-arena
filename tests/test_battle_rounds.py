@@ -31,7 +31,7 @@ ENGINE_LOOPS_PER_TANK = 2  # engine + tracks
 def with_countdown(seconds):
     """A real countdown; the start delay must be at least as long (a settings rule)."""
     return quick_battle_settings(
-        match=MatchSettings(start_delay=seconds), rounds=dataclasses.replace(QUICK_ROUNDS, countdown_duration=seconds)
+        match=MatchSettings(start_countdown=seconds), rounds=dataclasses.replace(QUICK_ROUNDS, countdown_duration=seconds)
     )
 
 

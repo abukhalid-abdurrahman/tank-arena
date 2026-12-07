@@ -96,7 +96,7 @@ class PhysicsSystem:
     def step(self, dt: float) -> None:
         # Destroyed objects leave the simulation automatically. Whoever
         # destroys a tank does not need to know physics exists.
-        self._purge_destroyed()
+        self.remove_destroyed()
         active_objects = [game_object for game_object in self._objects if game_object.is_active]
 
         # A disabled collider still moves, it just stops colliding (e.g. a ghost power-up).
@@ -120,7 +120,7 @@ class PhysicsSystem:
         self._notify(self._collisions)
         # Objects destroyed by a collision (a shell that hit) leave right away,
         # so nothing outside sees a dead object still registered.
-        self._purge_destroyed()
+        self.remove_destroyed()
 
     def overlapping(
         self, shape: CollisionShape, center: Vector2, layers: CollisionLayer, rotation_degrees: float = 0.0
@@ -152,7 +152,8 @@ class PhysicsSystem:
         """Every object currently registered in the simulation."""
         return tuple(self._objects)
 
-    def _purge_destroyed(self) -> None:
+    def remove_destroyed(self) -> None:
+        """Forget every destroyed object now (``step`` also does it first thing, every step)."""
         self._objects = [game_object for game_object in self._objects if not game_object.is_destroyed]
 
     @staticmethod

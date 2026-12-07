@@ -4,7 +4,7 @@ from input_system.player_input import PlayerInput
 
 # Arbitrary fake key codes; tests resolve key names through KEY_CODES.
 KEY_CODES = {name: code for code, name in enumerate(
-    ["w", "a", "s", "d", "space", "up", "down", "left", "right", "return", "q"], start=1
+    ["w", "a", "s", "d", "space", "up", "down", "left", "right", "return", "q", "escape", "p"], start=1
 )}
 
 

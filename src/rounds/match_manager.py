@@ -4,20 +4,21 @@ from enum import Enum, auto
 from typing import Callable, FrozenSet, Iterable, Mapping, Optional
 
 from math_utils import TIME_EPSILON
-from rounds.phase_machine import PhaseMachine, Timeout
 from rounds.round_lifecycle import RoundLifecycle, RoundPhase, RoundStage
 from rounds.round_referee import RoundOutcome
 from rounds.scoreboard import MatchResult, Scoreboard
 from settings import MatchSettings, RoundSettings
+from state_machines.phase_machine import PhaseMachine
 
 MATCH_MACHINE_NAME = "Match"
+FIRST_ROUND = 1
 
 RoundFinishedListener = Callable[[RoundOutcome], None]
 
 
 class MatchPhase(Enum):
     INITIALIZING = auto()  # scores at zero, waiting for ``start``
-    PREPARING = auto()  # the arena is ready; a short breath before the first round
+    PREPARING = auto()  # started: the first round is created on the next update
     IN_PROGRESS = auto()  # rounds are being played one after another
     FINISHED = auto()  # every round played; the result is final
 
@@ -44,7 +45,7 @@ class MatchManager:
 
     Flow::
 
-        INITIALIZING --start()--> PREPARING --start_delay--> IN_PROGRESS --last round--> FINISHED
+        INITIALIZING --start()--> PREPARING --next update--> IN_PROGRESS --last round--> FINISHED
                                                               |    ^
                                                   round finished -> result_duration -> next round
 
@@ -52,7 +53,10 @@ class MatchManager:
 
     * exactly ``total_rounds`` rounds are played, never fewer: no early
       end, even when one player can no longer be caught,
-    * a round win is one point, a draw is none (see ``Scoreboard``),
+    * the first round counts down ``start_countdown``, every later round
+      the shorter ``rounds.countdown_duration``,
+    * a round win is ``points_per_round_win`` points, a draw is none (see
+      ``Scoreboard``),
     * the most points wins the match; equal points is a match draw.
 
     The single source of truth for "can players fight right now?" is
@@ -77,7 +81,6 @@ class MatchManager:
             MATCH_MACHINE_NAME,
             MatchPhase.INITIALIZING,
             MATCH_TRANSITIONS,
-            timeouts={MatchPhase.PREPARING: Timeout(MatchPhase.IN_PROGRESS, match_settings.start_delay)},
         )
         self._reset_progress()
 
@@ -143,15 +146,18 @@ class MatchManager:
             self._round.eliminate(player_id)
 
     def update(self, delta_time: float) -> None:
-        if self.phase is MatchPhase.IN_PROGRESS:
-            self._update_rounds(delta_time)
-        elif self._machine.update(delta_time) is MatchPhase.IN_PROGRESS:
+        if self.phase is MatchPhase.PREPARING:
+            # Started after the arena was built: the first round begins now,
+            # inside the game loop, with the longer match countdown.
+            self._machine.enter(MatchPhase.IN_PROGRESS)
             self._start_next_round()
+        elif self.phase is MatchPhase.IN_PROGRESS:
+            self._update_rounds(delta_time)
 
     # --- Internals ----------------------------------------------------------------------
 
     def _reset_progress(self) -> None:
-        self._scoreboard = Scoreboard(self._player_ids)
+        self._scoreboard = Scoreboard(self._player_ids, self._settings.points_per_round_win)
         self._round: Optional[RoundLifecycle] = None
         self._completed_rounds = 0
         self._result: Optional[MatchResult] = None
@@ -181,4 +187,6 @@ class MatchManager:
             self._machine.enter(MatchPhase.FINISHED)
 
     def _start_next_round(self) -> None:
-        self._round = RoundLifecycle(self._completed_rounds + 1, self._player_ids, self._round_settings, self._stage)
+        number = self._completed_rounds + 1
+        countdown = self._settings.start_countdown if number == FIRST_ROUND else self._round_settings.countdown_duration
+        self._round = RoundLifecycle(number, self._player_ids, self._round_settings, self._stage, countdown)

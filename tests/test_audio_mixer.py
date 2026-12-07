@@ -161,3 +161,68 @@ def test_without_an_audio_device_everything_is_a_silent_no_op():
 
     assert loop is None
     assert backend.channels == [] and backend.music.calls == [] and backend.channel_count is None
+
+
+# --- Game pause -------------------------------------------------------------------------
+
+
+def test_pausing_the_game_freezes_every_sound_effect_but_not_the_music():
+    mixer, backend = make_mixer()
+    mixer.play_music(MusicId.BACKGROUND)
+    mixer.start_loop(ENGINE, 0.5)
+    mixer.play(SHOT)
+    music_calls = list(backend.music.calls)
+
+    mixer.pause_effects()
+
+    assert mixer.effects_paused
+    assert [channel.state for channel in backend.channels] == ["paused", "paused"]
+    assert backend.music.calls == music_calls  # the music is left alone
+
+
+def test_resuming_continues_every_frozen_sound():
+    mixer, backend = make_mixer()
+    mixer.start_loop(ENGINE, 0.5)
+    mixer.play(SHOT)
+    mixer.pause_effects()
+
+    mixer.resume_effects()
+
+    assert not mixer.effects_paused
+    assert [channel.state for channel in backend.channels] == ["playing", "playing"]
+
+
+def test_a_loop_its_owner_paused_stays_paused_after_the_game_resumes():
+    mixer, backend = make_mixer()
+    parked = mixer.start_loop(ENGINE, 0.5)
+    mixer.start_loop(ENGINE, 0.5)
+    parked.pause()  # e.g. its object was deactivated
+
+    mixer.pause_effects()
+    mixer.resume_effects()
+
+    assert [channel.state for channel in backend.channels] == ["paused", "playing"]
+
+
+def test_a_loop_resumed_by_its_owner_during_the_game_pause_waits_for_the_game():
+    mixer, backend = make_mixer()
+    loop = mixer.start_loop(ENGINE, 0.5)
+    loop.pause()
+    mixer.pause_effects()
+
+    loop.resume()
+    assert backend.channels[0].state == "paused"
+
+    mixer.resume_effects()
+    assert backend.channels[0].state == "playing"
+
+
+def test_pausing_or_resuming_twice_changes_nothing():
+    mixer, backend = make_mixer()
+    mixer.start_loop(ENGINE, 0.5)
+
+    mixer.resume_effects()
+    mixer.pause_effects()
+    mixer.pause_effects()
+
+    assert backend.channels[0].state == "paused" and mixer.effects_paused

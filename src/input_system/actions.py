@@ -28,6 +28,10 @@ class InputAction(Enum):
     MOVE = auto()  # axis: +1 = forward, -1 = backward
     ROTATE = auto()  # axis: +1 = clockwise (right), -1 = counter-clockwise (left)
     SHOOT = auto()  # button
+    # button: pause / resume the battle. A player's action like the others,
+    # so it is rebindable and works on a controller (Options) too; either
+    # player may pause.
+    PAUSE = auto()
 
     @property
     def action_type(self) -> ActionType:
@@ -41,6 +45,7 @@ ACTION_TYPES = {
     InputAction.MOVE: ActionType.AXIS,
     InputAction.ROTATE: ActionType.AXIS,
     InputAction.SHOOT: ActionType.BUTTON,
+    InputAction.PAUSE: ActionType.BUTTON,
 }
 
 

@@ -33,6 +33,8 @@ class MixerBackend(Protocol):
 
     def find_channel(self) -> Optional[ChannelLike]: ...
     def set_num_channels(self, count: int) -> None: ...
+    def pause(self) -> None: ...  # every sound-effect channel; music is separate
+    def unpause(self) -> None: ...
 
 
 class MusicBackend(Protocol):
@@ -55,6 +57,7 @@ class SoundLoop:
         self._channel = channel
         self._volume = volume
         self._mixer = mixer
+        self._paused = False  # paused by its owner, independent of a game-wide pause
         self.apply_gain()
 
     @property
@@ -68,11 +71,19 @@ class SoundLoop:
     def apply_gain(self) -> None:
         self._channel.set_volume(self._volume * self._mixer.effects_gain)
 
+    @property
+    def is_paused(self) -> bool:
+        """Paused by its owner (not counting a game-wide ``AudioMixer.pause_effects``)."""
+        return self._paused
+
     def pause(self) -> None:
+        self._paused = True
         self._channel.pause()
 
     def resume(self) -> None:
-        self._channel.unpause()
+        self._paused = False
+        if not self._mixer.effects_paused:
+            self._channel.unpause()
 
     def stop(self) -> None:
         self._channel.stop()
@@ -117,6 +128,7 @@ class AudioMixer:
         self._effects_volume = settings.effects_volume
         self._music_volume = settings.music_volume
         self._muted = settings.muted
+        self._effects_paused = False
         self._loops: List[SoundLoop] = []
         self._current_music: Optional[MusicId] = None
         if enabled:
@@ -162,6 +174,39 @@ class AudioMixer:
 
     def toggle_mute(self) -> None:
         self.set_muted(not self._muted)
+
+    # --- Game pause ----------------------------------------------------------
+
+    @property
+    def effects_paused(self) -> bool:
+        return self._effects_paused
+
+    def pause_effects(self) -> None:
+        """Freeze every sound effect where it is (engines and one-shots alike); music keeps playing.
+
+        The pause policy of the game: the world freezes, and so does
+        everything it sounds like. An explosion does not finish booming over
+        a frozen picture, and it continues exactly where it stopped on
+        resume. The music is the menu-like background of the whole scene,
+        so it keeps playing.
+        """
+        if self._effects_paused:
+            return
+        self._effects_paused = True
+        if self._enabled:
+            self._backend.pause()
+
+    def resume_effects(self) -> None:
+        """Undo ``pause_effects``; loops their owners paused themselves stay paused."""
+        if not self._effects_paused:
+            return
+        self._effects_paused = False
+        if not self._enabled:
+            return
+        self._backend.unpause()  # like pygame.mixer.unpause: every channel
+        for loop in self._loops:
+            if loop.is_paused:
+                loop.pause()
 
     # --- Sound effects -------------------------------------------------------
 

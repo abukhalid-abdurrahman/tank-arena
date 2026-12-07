@@ -64,6 +64,16 @@ class FakeMixerBackend:
     def set_num_channels(self, count):
         self.channel_count = count
 
+    def pause(self):
+        for channel in self.playing():
+            channel.pause()
+
+    def unpause(self):
+        # Like pygame.mixer.unpause: resumes every paused channel, whoever paused it.
+        for channel in self.channels:
+            if channel.state == "paused":
+                channel.unpause()
+
     def find_channel(self):
         busy = [channel for channel in self.channels if channel.state in ("playing", "paused")]
         if len(busy) >= self._free:

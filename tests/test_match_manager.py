@@ -4,12 +4,12 @@ import pytest
 
 from round_fakes import RecordingStage
 from rounds.match_manager import MatchManager, MatchPhase
-from rounds.phase_machine import PhaseTransitionError
+from state_machines.phase_machine import PhaseTransitionError
 from rounds.round_lifecycle import RoundPhase
 from rounds.round_referee import RoundOutcome
 from settings import MatchSettings, RoundSettings
 
-MATCH = MatchSettings(total_rounds=5, start_delay=2.0)
+MATCH = MatchSettings(total_rounds=5, start_countdown=2.0)
 ROUNDS = RoundSettings(countdown_duration=1.0, ending_duration=1.0, result_duration=2.0)
 FRAME = 0.25
 PLAYERS = (1, 2)
@@ -74,27 +74,46 @@ def test_nothing_happens_before_the_match_is_started():
     assert match.manager.phase is MatchPhase.INITIALIZING and match.stage.calls == []
 
 
-def test_a_started_match_waits_its_start_delay_before_the_first_round():
+def test_a_started_match_creates_round_one_on_its_next_update_with_zero_scores():
     match = Match()
-
-    match.run(1.75)
     assert match.manager.phase is MatchPhase.PREPARING and match.manager.current_round is None
 
     match.run(FRAME)
+
     assert match.manager.phase is MatchPhase.IN_PROGRESS
     assert match.manager.current_round.number == 1
+    assert match.manager.scores == {1: 0, 2: 0}
     assert match.manager.is_combat_active is False
 
 
-def test_the_first_round_prepares_and_counts_down_after_the_start_delay():
+def test_round_one_counts_down_the_longer_match_countdown():
     match = Match()
-    match.run(MATCH.start_delay)
-
-    match.run(FRAME)
+    match.run(2 * FRAME)  # round 1 created, then prepared
     assert match.round_phase() is RoundPhase.COUNTDOWN and match.stage.calls == ["prepare"]
+    assert match.manager.current_round.time_left_in_phase == MATCH.start_countdown
 
-    match.run(ROUNDS.countdown_duration)
+    match.run(MATCH.start_countdown - FRAME)
+    assert match.manager.is_combat_active is False
+    match.run(FRAME)
     assert match.manager.is_combat_active and match.stage.calls == ["prepare", "start"]
+
+
+def test_later_rounds_count_down_the_shorter_round_countdown():
+    match = Match()
+    match.play_round(1)
+    match.run(ROUNDS.result_duration + FRAME)  # round 2 created and prepared
+
+    assert match.manager.current_round.number == 2
+    assert match.manager.current_round.time_left_in_phase == ROUNDS.countdown_duration
+    assert ROUNDS.countdown_duration < MATCH.start_countdown
+
+
+def test_a_round_win_is_worth_the_configured_points():
+    match = Match(MatchSettings(start_countdown=0.0, points_per_round_win=3))
+
+    match.play_round(2)
+
+    assert match.manager.scores == {1: 0, 2: 3}
 
 
 def test_a_match_cannot_be_started_twice():
@@ -212,7 +231,7 @@ def test_a_finished_match_starts_no_more_rounds_and_keeps_combat_off():
 
 
 def test_the_round_count_comes_from_configuration():
-    match = Match(MatchSettings(total_rounds=2, start_delay=0.0))
+    match = Match(MatchSettings(total_rounds=2, start_countdown=0.0))
 
     match.play_match(2, 2)
 
@@ -222,7 +241,7 @@ def test_the_round_count_comes_from_configuration():
 # --- Rematch ----------------------------------------------------------------------------
 
 
-def test_a_rematch_resets_scores_and_rounds_and_starts_again_with_the_start_delay():
+def test_a_rematch_resets_scores_and_rounds_and_starts_again_with_the_match_countdown():
     match = Match()
     match.play_match(1, 1, 1, 1, 1)
 
@@ -236,8 +255,9 @@ def test_a_rematch_resets_scores_and_rounds_and_starts_again_with_the_start_dela
         None,
         None,
     )
-    match.run(MATCH.start_delay + FRAME)
+    match.run(2 * FRAME)
     assert manager.current_round.number == 1 and manager.current_round.phase is RoundPhase.COUNTDOWN
+    assert manager.current_round.time_left_in_phase == MATCH.start_countdown
 
 
 def test_a_rematch_is_only_possible_once_the_match_is_finished():
